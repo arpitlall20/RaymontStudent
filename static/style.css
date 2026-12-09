@@ -74,3 +74,16 @@ fieldset{border:1px solid var(--line);border-radius:8px;margin:0 0 12px}
 .badge{background:#fff;color:var(--accent);border-radius:9px;padding:0 6px;font-size:12px;font-weight:700}
 .temp-pass{border-color:#abefc6;background:#f6fef9}
 .big-pass code{font-size:22px;padding:4px 10px;background:#fff;border:1px dashed var(--ok);border-radius:6px}
+.pref-pick{display:flex;flex-wrap:wrap;gap:6px}
+.pill{display:inline-flex;align-items:center;gap:2px;margin:0;padding:3px 10px;border:1px solid var(--line);border-radius:14px;font-weight:400;font-size:13px;cursor:pointer}
+.pill-preferred:has(input:checked){background:#dcfae6;border-color:#75e0a7}
+.pill-available:has(input:checked){background:#eef2ff;border-color:#a4bcfd}
+.pill-unavailable:has(input:checked){background:#fee4e2;border-color:#fda29b}
+.pill:has(input:checked){font-weight:600}
+tr.mine td{background:#f6fef9}
+table.roster th.rot{font-size:11px;text-transform:none;letter-spacing:0;text-align:center;min-width:54px;max-width:70px;white-space:normal}
+table.roster td.cell{text-align:center;vertical-align:middle;border-left:1px solid #fff}
+.cell-preferred{background:#d1fadf}.cell-available{background:#e0eaff}.cell-unavailable{background:#fecdca}.cell-none{background:#f2f4f7}
+.legend{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:middle;margin:0 2px 0 8px}
+.bad-text{color:var(--bad);font-weight:600}.warn-text{color:var(--warn)}
+.wk-label{width:150px;padding:3px 6px;margin:2px 0}

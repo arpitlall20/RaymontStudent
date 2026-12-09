@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row-between">
+  <h1>Duty roster</h1>
+  {% if published %}<a class="btn" href="{{ url_for('roster_export') }}">Export CSV</a>{% endif %}
+</div>
+
+{% if published %}
+  <div class="flash ok">The roster is published.{% if can_mark %} You're on duty for <b>{{ my_count }}</b> week{{ 's' if my_count != 1 }}.{% endif %}</div>
+{% elif can_mark and is_open %}
+  <div class="card small">
+    <b>How it works:</b> each RA does <b>{{ quota }}</b> duty week{{ 's' if quota != 1 }} per semester. Mark every week below:
+    <span class="tag ok">Preferred</span> weeks you'd like, <span class="tag">Available</span> weeks you could do,
+    <span class="tag sev-high">Can't do</span> weeks you can't do at all (exams, placements, travel).
+    You'll never be put on a "Can't do" week. The more weeks you mark Preferred or Available, the easier it is to give everyone a week they like.
+    {% if deadline %}<br><b>Please answer by {{ deadline }}.</b>{% endif %}
+  </div>
+{% elif can_mark %}
+  <div class="flash warn">Preferences are closed while the roster is being finalised.</div>
+{% endif %}
+
+{% if not weeks %}<div class="card"><p class="muted">No duty weeks have been set up yet.</p></div>{% endif %}
+
+<form method="post">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{% for sem, sem_weeks in semesters.items() %}
+<div class="card">
+  <h3>{{ sem or 'Weeks' }}</h3>
+  <table>
+    <thead><tr><th>Week</th>{% if can_mark %}<th>Your preference</th>{% endif %}{% if published %}<th>On duty</th>{% endif %}<th>Notes</th></tr></thead>
+    <tbody>
+    {% for w in sem_weeks %}
+    <tr class="{% if w.mine and published %}mine{% endif %}">
+      <td><b>{{ w.nice }}</b>{% if w.mine and published %} <span class="tag ok">you</span>{% endif %}</td>
+      {% if can_mark %}<td>
+        {% if is_open and not published %}
+        <div class="pref-pick">
+          {% for key, label in prefs.items() %}
+          <label class="pill pill-{{ key }}"><input type="radio" name="pref_{{ w.id }}" value="{{ key }}" {% if w.my_pref == key %}checked{% endif %}> {{ label }}</label>
+          {% endfor %}
+          <label class="pill"><input type="radio" name="pref_{{ w.id }}" value="" {% if not w.my_pref %}checked{% endif %}> No answer</label>
+        </div>
+        {% else %}{{ prefs.get(w.my_pref, '—') }}{% endif %}
+      </td>{% endif %}
+      {% if published %}<td>{{ w.names|join(', ') or '—' }}</td>{% endif %}
+      <td class="small muted">{{ w.notes or '' }}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %}
+{% if can_mark and is_open and not published and weeks %}<button>Save my preferences</button>{% endif %}
+</form>
+{% endblock %}

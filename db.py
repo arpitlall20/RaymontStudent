@@ -119,6 +119,26 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+CREATE TABLE IF NOT EXISTS duty_weeks (
+    id {pk},
+    week_start TEXT NOT NULL,
+    semester TEXT NOT NULL DEFAULT '',
+    label TEXT DEFAULT '',
+    needed INTEGER NOT NULL DEFAULT 2,
+    notes TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS duty_prefs (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    week_id INTEGER NOT NULL REFERENCES duty_weeks(id) ON DELETE CASCADE,
+    pref TEXT NOT NULL,
+    updated_at TEXT,
+    PRIMARY KEY (user_id, week_id)
+);
+CREATE TABLE IF NOT EXISTS duty_assignments (
+    week_id INTEGER NOT NULL REFERENCES duty_weeks(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    PRIMARY KEY (week_id, user_id)
+);
 """
 
 

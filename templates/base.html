@@ -19,11 +19,13 @@
       <a href="{{ url_for('admin_results') }}">Results</a>
       <a href="{{ url_for('admin_ras') }}">Staff{% if reset_count %} <span class="badge">{{ reset_count }}</span>{% endif %}</a>
       <a href="{{ url_for('ra_unit') }}">RA portal</a>
+      <a href="{{ url_for('admin_roster') }}">Duty roster</a>
       <a href="{{ url_for('admin_settings') }}">Settings</a>
     {% else %}
       <a href="{{ url_for('ra_unit') }}">My unit</a>
       <a href="{{ url_for('ra_notes') }}">Student notes</a>
       <a href="{{ url_for('ra_rounds') }}">Nightly rounds</a>
+      <a href="{{ url_for('roster_view') }}">Duty roster</a>
     {% endif %}
     <a href="{{ url_for('account') }}">My account</a>
     <a class="muted" href="{{ url_for('logout') }}">Sign out ({{ user.display_name }})</a>

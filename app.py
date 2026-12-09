@@ -19,6 +19,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
 from allocator import Allocator, unit_stats
+import roster
 
 app = Flask(__name__)
 
@@ -882,6 +883,184 @@ def ra_rounds_export():
                     r["areas_checked"], r["observations"], r["actions_taken"], r["created_at"]])
     return Response(out.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": f"attachment; filename=rounds_unit{uid}_{db.today_local()}.csv"})
+
+
+# ---------------------------------------------------------------- roster ---
+
+def roster_staff():
+    """People who can be rostered on duty: active RAs and SRAs."""
+    return db.get_db().execute(
+        "SELECT * FROM users WHERE active=1 AND role IN ('ra','sra') ORDER BY role, display_name").fetchall()
+
+
+def roster_data():
+    d = db.get_db()
+    weeks = [dict(w) for w in d.execute("SELECT * FROM duty_weeks ORDER BY week_start, id")]
+    for w in weeks:
+        w["nice"] = week_label(w)
+    prefs = {(r["user_id"], r["week_id"]): r["pref"] for r in d.execute("SELECT * FROM duty_prefs")}
+    assigned = {w["id"]: set() for w in weeks}
+    for r in d.execute("SELECT * FROM duty_assignments"):
+        assigned.setdefault(r["week_id"], set()).add(r["user_id"])
+    return weeks, prefs, assigned
+
+
+def week_label(w):
+    try:
+        start = date.fromisoformat(w["week_start"])
+        rng = f"{start.strftime('%d %b')} – {(start + timedelta(days=6)).strftime('%d %b')}"
+    except ValueError:
+        rng = w["week_start"]
+    return (w["label"] + " · " if w.get("label") else "") + rng
+
+
+@app.route("/roster", methods=["GET", "POST"])
+@login_required()
+def roster_view():
+    d = db.get_db()
+    weeks, prefs, assigned = roster_data()
+    is_open = db.get_setting("roster_open", "1") == "1"
+    published = db.get_setting("roster_published", "0") == "1"
+    can_mark = g.user["role"] in ("ra", "sra")
+    if request.method == "POST":
+        if not can_mark or not is_open:
+            flash("Preferences are closed right now.", "error")
+            return redirect(url_for("roster_view"))
+        for w in weeks:
+            v = request.form.get(f"pref_{w['id']}", "")
+            if v in roster.PREFS:
+                d.execute("INSERT INTO duty_prefs (user_id, week_id, pref, updated_at) VALUES (?,?,?,?) "
+                          "ON CONFLICT(user_id, week_id) DO UPDATE SET pref=excluded.pref, updated_at=excluded.updated_at",
+                          (g.user["id"], w["id"], v, db.now_local()))
+            elif v == "":
+                d.execute("DELETE FROM duty_prefs WHERE user_id=? AND week_id=?", (g.user["id"], w["id"]))
+        d.commit()
+        flash("Your preferences are saved. You can change them until the roster is published.", "ok")
+        return redirect(url_for("roster_view"))
+    names = {u["id"]: u["display_name"] for u in d.execute("SELECT id, display_name FROM users")}
+    for w in weeks:
+        w["names"] = sorted(names.get(u, "?") for u in assigned.get(w["id"], set()))
+        w["mine"] = g.user["id"] in assigned.get(w["id"], set())
+        w["my_pref"] = prefs.get((g.user["id"], w["id"]), "")
+    return render_template("roster.html", semesters=roster.by_semester(weeks), weeks=weeks, is_open=is_open,
+                           published=published, can_mark=can_mark, quota=int(db.get_setting("roster_quota", "1")),
+                           prefs=roster.PREFS, deadline=db.get_setting("roster_deadline", ""),
+                           my_count=sum(1 for w in weeks if w["mine"]))
+
+
+@app.route("/admin/roster", methods=["GET", "POST"])
+@login_required("admin")
+def admin_roster():
+    d = db.get_db()
+    if request.method == "POST":
+        action = request.form.get("action")
+        weeks, prefs, assigned = roster_data()
+        staff_ids = [u["id"] for u in roster_staff()]
+        if action == "generate":
+            try:
+                start = date.fromisoformat(request.form["start"])
+                n = max(1, min(30, int(request.form.get("count") or 13)))
+                needed = max(1, min(20, int(request.form.get("needed") or 2)))
+            except ValueError:
+                flash("Pick a start date and a number of weeks.", "error")
+                return redirect(url_for("admin_roster"))
+            start = start - timedelta(days=start.weekday())  # snap to Monday
+            semester = request.form.get("semester", "").strip() or f"Semester starting {start.isoformat()}"
+            existing = {w["week_start"] for w in weeks}
+            added = 0
+            for i in range(n):
+                ws = (start + timedelta(weeks=i)).isoformat()
+                if ws in existing:
+                    continue
+                d.execute("INSERT INTO duty_weeks (week_start, semester, label, needed) VALUES (?,?,?,?)",
+                          (ws, semester, f"Week {i + 1}", needed))
+                added += 1
+            d.commit()
+            flash(f"Added {added} week(s).", "ok")
+        elif action == "save":
+            for w in weeks:
+                wid = w["id"]
+                if request.form.get(f"delete_{wid}"):
+                    d.execute("DELETE FROM duty_assignments WHERE week_id=?", (wid,))
+                    d.execute("DELETE FROM duty_prefs WHERE week_id=?", (wid,))
+                    d.execute("DELETE FROM duty_weeks WHERE id=?", (wid,))
+                    continue
+                try:
+                    needed = max(0, min(20, int(request.form.get(f"needed_{wid}", w["needed"]))))
+                except ValueError:
+                    needed = w["needed"]
+                d.execute("UPDATE duty_weeks SET label=?, needed=?, notes=? WHERE id=?",
+                          (request.form.get(f"label_{wid}", w["label"]), needed,
+                           request.form.get(f"notes_{wid}", w["notes"] or ""), wid))
+                d.execute("DELETE FROM duty_assignments WHERE week_id=?", (wid,))
+                for u in staff_ids:
+                    if request.form.get(f"a_{wid}_{u}"):
+                        d.execute("INSERT INTO duty_assignments (week_id, user_id) VALUES (?,?)", (wid, u))
+            db.set_setting("roster_deadline", request.form.get("deadline", "").strip())
+            try:
+                db.set_setting("roster_quota", str(max(1, min(10, int(request.form.get("quota") or 1)))))
+            except ValueError:
+                pass
+            d.commit()
+            flash("Roster saved.", "ok")
+        elif action and action.startswith("spread:"):
+            sem = action[len("spread:"):]
+            sem_weeks = [w for w in weeks if (w["semester"] or "") == sem]
+            quota = int(db.get_setting("roster_quota", "1"))
+            for w, n in zip(sem_weeks, roster.suggested_needed(len(sem_weeks), len(staff_ids), quota)):
+                d.execute("UPDATE duty_weeks SET needed=? WHERE id=?", (n, w["id"]))
+            d.commit()
+            flash(f"{sem}: spread {len(staff_ids)} RA(s) × {quota} week(s) evenly over {len(sem_weeks)} weeks.", "ok")
+        elif action in ("auto", "auto_fill"):
+            keep = assigned if action == "auto_fill" else None
+            result = roster.auto_assign(weeks, staff_ids, prefs, quota=int(db.get_setting("roster_quota", "1")), keep=keep)
+            d.execute("DELETE FROM duty_assignments")
+            for wid, users in result.items():
+                for u in users:
+                    d.execute("INSERT INTO duty_assignments (week_id, user_id) VALUES (?,?)", (wid, u))
+            d.commit()
+            flash("Auto-assigned. Check the highlighted weeks, adjust if needed, then publish.", "ok")
+        elif action == "toggle_open":
+            db.set_setting("roster_open", "0" if db.get_setting("roster_open", "1") == "1" else "1")
+        elif action == "toggle_publish":
+            pub = db.get_setting("roster_published", "0") == "1"
+            db.set_setting("roster_published", "0" if pub else "1")
+            if not pub:
+                db.set_setting("roster_open", "0")
+                flash("Roster published. RAs can now see it, and preferences are closed.", "ok")
+            else:
+                flash("Roster unpublished (hidden from RAs again).", "ok")
+        return redirect(url_for("admin_roster"))
+
+    weeks, prefs, assigned = roster_data()
+    staff = roster_staff()
+    quota = int(db.get_setting("roster_quota", "1"))
+    week_info, sem_info = roster.analyse(weeks, staff, prefs, assigned, quota)
+    return render_template("admin_roster.html", semesters=roster.by_semester(weeks), staff=staff, prefs=prefs,
+                           assigned=assigned, week_info=week_info, sem_info=sem_info, quota=quota,
+                           pref_names=roster.PREFS, has_weeks=bool(weeks),
+                           is_open=db.get_setting("roster_open", "1") == "1",
+                           published=db.get_setting("roster_published", "0") == "1",
+                           deadline=db.get_setting("roster_deadline", ""),
+                           next_monday=(db.today_local() + timedelta(days=(7 - db.today_local().weekday()) % 7)).isoformat())
+
+
+@app.route("/roster/export.csv")
+@login_required()
+def roster_export():
+    if not is_full_access(g.user) and db.get_setting("roster_published", "0") != "1":
+        abort(403)
+    weeks, prefs, assigned = roster_data()
+    names = {u["id"]: u["display_name"] for u in db.get_db().execute("SELECT id, display_name FROM users")}
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Semester", "Week", "Starts (Mon)", "Ends (Sun)", "RAs needed", "On duty", "Notes"])
+    for wk in weeks:
+        start = date.fromisoformat(wk["week_start"])
+        w.writerow([wk["semester"], wk["label"], wk["week_start"], (start + timedelta(days=6)).isoformat(), wk["needed"],
+                    "; ".join(sorted(names.get(u, "?") for u in assigned.get(wk["id"], set()))), wk["notes"] or ""])
+    return Response(out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=duty_roster.csv"})
 
 
 @app.errorhandler(403)

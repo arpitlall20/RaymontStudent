@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row-between">
+  <h1>Duty roster</h1>
+  <div>
+    <a class="btn" href="{{ url_for('roster_view') }}">What RAs see</a>
+    <a class="btn" href="{{ url_for('roster_export') }}">Export CSV</a>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="stat"><b>{{ staff|length }}</b><span>RAs/SRAs on the roster</span></div>
+  <div class="stat"><b>{{ quota }}</b><span>week(s) each per semester</span></div>
+  <div class="stat"><b>{{ 'Open' if is_open else 'Closed' }}</b><span>RA preferences</span></div>
+  <div class="stat"><b>{{ 'Yes' if published else 'No' }}</b><span>published to RAs</span></div>
+</div>
+
+<div class="card small">
+  <b>Steps:</b> 1) Add each semester's weeks below. 2) Press <i>Spread RAs evenly</i> so the number of spots matches the number of RAs. 3) RAs mark each week Preferred / Available / Can't do in their portal.
+  4) Press <i>Auto-assign</i>. 5) Fix anything flagged in red or orange by ticking/unticking, then <i>Save</i>. 6) <i>Publish</i>: RAs see the final roster and preferences close.
+</div>
+
+<div class="two-col">
+<form method="post" class="card">
+  <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="action" value="generate">
+  <h3>Add a semester's weeks</h3>
+  <label>Semester name <input name="semester" placeholder="e.g. Semester 1 2027" required></label>
+  <div class="row3">
+    <label>First Monday <input type="date" name="start" value="{{ next_monday }}" required></label>
+    <label>Number of weeks <input type="number" name="count" value="13" min="1" max="30"></label>
+    <label>RAs per week <input type="number" name="needed" value="1" min="1" max="20"></label>
+  </div>
+  <button>Add weeks</button>
+  <p class="small muted">Weeks run Monday to Sunday. You can rename weeks (e.g. "Mid-sem break"), change how many RAs each week needs, or delete weeks in the table below.</p>
+</form>
+<div class="card">
+  <h3>Actions</h3>
+  <form method="post" class="inline"><input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button name="action" value="auto" onclick="return confirm('Replace all current assignments with an automatic roster?')">Auto-assign (start fresh)</button>
+    <button name="action" value="auto_fill" class="secondary">Auto-fill gaps only (keep my ticks)</button>
+  </form>
+  <p></p>
+  <form method="post" class="inline"><input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button name="action" value="toggle_open" class="secondary">{{ 'Close' if is_open else 'Reopen' }} RA preferences</button>
+    <button name="action" value="toggle_publish" class="{{ 'secondary' if published else '' }}">{{ 'Unpublish' if published else 'Publish roster to RAs' }}</button>
+  </form>
+  <p class="small muted">Auto-assign never puts anyone on a week they marked "Can't do", gives each RA {{ quota }} week(s) per semester, gives Preferred weeks first, and fills the hardest-to-cover weeks first.</p>
+</div>
+</div>
+
+{% if not has_weeks %}<div class="card"><p class="muted">No weeks yet. Add a semester above.</p></div>{% endif %}
+
+<form method="post">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+{% if has_weeks %}
+<div class="card row-between">
+  <span class="filters">
+    <label>Weeks per RA per semester <input type="number" class="num" name="quota" value="{{ quota }}" min="1" max="10"></label>
+    <label>Preference deadline (shown to RAs) <input name="deadline" value="{{ deadline }}" placeholder="e.g. Fri 14 Feb"></label>
+  </span>
+  <button name="action" value="save">Save changes</button>
+</div>
+{% endif %}
+
+{% for sem, sem_weeks in semesters.items() %}
+{% set si = sem_info[sem] %}
+<div class="card scroll">
+  <div class="row-between">
+    <h2 style="margin:0">{{ sem or 'Weeks' }}</h2>
+    <span class="muted">{{ si.spots }} duty spots · {{ si.need }} needed ({{ staff|length }} RAs × {{ quota }})
+      <button name="action" value="spread:{{ sem }}" class="secondary small-btn">Spread RAs evenly</button></span>
+  </div>
+  {% for kind, msg in si.issues %}<div class="flash {{ 'error' if kind == 'bad' else 'warn' }}">{{ msg }}</div>{% endfor %}
+  <table class="roster">
+    <thead><tr><th>Week</th><th>Need</th>
+      {% for u in staff %}<th class="rot" title="{{ u.display_name }}"><span>{{ u.display_name }}</span>
+        <div class="small {% if si.per_ra[u.id].count != quota %}bad-text{% endif %}">{{ si.per_ra[u.id].count }}/{{ quota }}</div></th>{% endfor %}
+      <th>Status</th></tr></thead>
+    <tbody>
+    {% for w in sem_weeks %}{% set wi = week_info[w.id] %}
+    <tr>
+      <td><input name="label_{{ w.id }}" value="{{ w.label }}" class="wk-label"><div class="small muted">{{ w.week_start }}</div>
+        <input name="notes_{{ w.id }}" value="{{ w.notes or '' }}" placeholder="notes" class="small wk-label"></td>
+      <td><input type="number" class="num" name="needed_{{ w.id }}" value="{{ w.needed }}" min="0" max="20"></td>
+      {% for u in staff %}{% set p = prefs.get((u.id, w.id)) %}
+      <td class="cell cell-{{ p or 'none' }}" title="{{ u.display_name }}: {{ pref_names.get(p, 'no answer') }}">
+        <input type="checkbox" name="a_{{ w.id }}_{{ u.id }}" {% if u.id in assigned.get(w.id, []) %}checked{% endif %}>
+      </td>{% endfor %}
+      <td class="small">
+        <span class="muted">{{ wi.wanted }} pref · {{ wi.available }} ok · {{ wi.unanswered }} ?</span>
+        {% for kind, msg in wi.issues %}<div class="{{ 'bad-text' if kind == 'bad' else ('warn-text' if kind == 'warn' else 'muted') }}">{{ msg }}</div>{% endfor %}
+        <label class="check small"><input type="checkbox" name="delete_{{ w.id }}"> delete week</label>
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="small"><span class="legend cell-preferred"></span> Preferred <span class="legend cell-available"></span> Available <span class="legend cell-unavailable"></span> Can't do <span class="legend cell-none"></span> No answer · a tick = on duty</p>
+</div>
+{% endfor %}
+{% if has_weeks %}<button name="action" value="save">Save changes</button>{% endif %}
+</form>
+{% endblock %}

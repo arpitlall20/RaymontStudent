@@ -85,6 +85,21 @@ Each RA signs in and only sees their own unit (enforced on the server, not just 
 
 Admins can open any unit's portal (unit picker at the top) and see the latest notes and rounds across the college on the dashboard.
 
+## Duty roster (duty weeks)
+
+Admins/SRAs open **Duty roster**:
+
+1. **Add a semester's weeks**: semester name, first Monday, number of weeks.
+2. **Spread RAs evenly** sets how many RAs each week needs, so the spots match the number of RAs × weeks each (default 1 week per RA per semester, changeable).
+3. RAs open **Duty roster** in their portal and mark each week **Preferred**, **Available** or **Can't do**.
+4. **Auto-assign**, then fix anything flagged, **Save** and **Publish**. RAs then see the final roster, and preferences close.
+
+How conflicts are handled:
+- Nobody is ever put on a week they marked **Can't do**.
+- Each RA gets exactly their quota of weeks per semester, never more.
+- Hard-to-cover weeks (few RAs can do them) are filled first. Within a week, "Preferred" beats "Available", which beats "no answer". If several RAs prefer the same week, the one with the fewest other options gets it, so flexible RAs don't take someone's only possible week.
+- Anything that still doesn't work is shown in red or orange on the admin grid: a week with an empty spot, a week too few RAs can do, an RA without a week, or someone assigned to a "Can't do" week after a manual change. You fix it by ticking boxes, or use **Auto-fill gaps only** to keep your manual choices and fill the rest.
+
 ## Privacy and security notes
 
 - Passwords are hashed. Sessions expire after 12 hours. Forms are protected against cross-site request forgery.
