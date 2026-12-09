@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>{{ s.name if s else 'New student' }}</h1>
+<form method="post" class="card form-grid">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  {% for f in fields %}
+    <label>{{ f.replace('_', ' ')|capitalize }}
+      {% if f in ['personality', 'other_info', 'hobbies'] %}<textarea name="{{ f }}" rows="2">{{ s[f] if s else '' }}</textarea>
+      {% else %}<input name="{{ f }}" value="{{ s[f] if s else '' }}" {% if f == 'name' %}required{% endif %}>{% endif %}
+    </label>
+  {% endfor %}
+  {% if extra %}<div class="full"><h4>Other CSV fields</h4>{% for k, v in extra.items() %}<div><b>{{ k }}:</b> {{ v }}</div>{% endfor %}</div>{% endif %}
+  <div class="full row-between">
+    <button>Save</button>
+    {% if s %}<button name="delete" value="1" class="danger" onclick="return confirm('Remove this student?')">Remove student</button>{% endif %}
+  </div>
+</form>
+{% endblock %}

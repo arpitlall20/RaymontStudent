@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row-between">
+  <h1>Allocation results</h1>
+  <div>
+    <a class="btn {% if view=='units' %}active{% endif %}" href="?view=units">By unit</a>
+    <a class="btn {% if view=='table' %}active{% endif %}" href="?view=table">Table</a>
+    <a class="btn" href="{{ url_for('admin_export') }}">Export CSV</a>
+  </div>
+</div>
+<p class="muted">Change a student's unit or room, tick <b>Lock</b> to keep them there when you re-run the allocation, then press <b>Save changes</b>. Fit is average compatibility (higher is better, roughly 0.4–0.9).</p>
+
+<form method="post" action="{{ url_for('admin_results', view=view) }}">
+<input type="hidden" name="_csrf" value="{{ csrf }}">
+<div class="sticky-save"><button>Save changes</button></div>
+
+{% macro row(s) %}
+<tr>
+  <td><a href="{{ url_for('admin_student_edit', sid=s.id) }}">{{ s.name }}</a><div class="muted small">{{ s.course }}{% if s.year_level %} · Yr {{ s.year_level }}{% endif %}{% if s.gender %} · {{ s.gender }}{% endif %}</div></td>
+  <td><select name="unit_{{ s.id }}"><option value="">— unallocated —</option>
+    {% for u in units %}<option value="{{ u.id }}" {% if s.unit_id == u.id %}selected{% endif %}>{{ u.name }}</option>{% endfor %}</select></td>
+  <td><input class="num" name="room_{{ s.id }}" value="{{ s.room_number or '' }}"></td>
+  <td><input type="checkbox" name="lock_{{ s.id }}" {% if s.locked %}checked{% endif %}></td>
+  <td class="small">{{ s.hobbies|truncate(50) }}<div class="muted">{{ s.sleep_schedule }}{% if s.cleanliness %} · tidy {{ s.cleanliness }}{% endif %}</div></td>
+  <td class="small muted">{{ s.reason or '' }}</td>
+</tr>
+{% endmacro %}
+
+{% if view == 'table' %}
+<div class="card scroll">
+<input class="filter" placeholder="Filter…" oninput="filterRows(this,'all')">
+<table id="all"><thead><tr><th>Student</th><th>Unit</th><th>Room</th><th>Lock</th><th>Habits</th><th>Why</th></tr></thead>
+<tbody>{% for s in students %}{{ row(s) }}{% endfor %}</tbody></table>
+</div>
+{% else %}
+  {% if unallocated %}
+  <div class="card warn-card"><h3>Unallocated ({{ unallocated|length }})</h3>
+  <table><thead><tr><th>Student</th><th>Unit</th><th>Room</th><th>Lock</th><th>Habits</th><th>Why</th></tr></thead>
+  <tbody>{% for s in unallocated %}{{ row(s) }}{% endfor %}</tbody></table></div>
+  {% endif %}
+  {% for u in units %}
+  {% set st = stats[u.id] %}{% set cap = u.num_rooms * u.beds_per_room %}
+  <details class="card unit-card" open>
+    <summary><b>{{ u.name }}</b> <span class="muted">{{ by_unit[u.id]|length }}/{{ cap }} · {{ u.num_rooms }} rooms × {{ u.beds_per_room }}{% if u.gender_policy != 'any' %} · {{ u.gender_policy }} only{% endif %}</span>
+      {% if st.avg_fit is not none %}<span class="tag">fit {{ '%.2f'|format(st.avg_fit) }}</span>{% endif %}
+      <span class="tag">{{ st.faculties }} faculties</span>
+      <span class="tag">{{ st.first_years }} first-yr / {{ st.returners }} returning</span>
+      {% if st.conflicts %}<span class="tag sev-high">{{ st.conflicts }} avoid-conflict</span>{% endif %}
+      {% if by_unit[u.id]|length > cap %}<span class="tag sev-high">over capacity</span>{% endif %}
+    </summary>
+    {% if by_unit[u.id] %}
+    <table><thead><tr><th>Student</th><th>Unit</th><th>Room</th><th>Lock</th><th>Habits</th><th>Why</th></tr></thead>
+    <tbody>{% for s in by_unit[u.id] %}{{ row(s) }}{% endfor %}</tbody></table>
+    {% else %}<p class="muted">Empty.</p>{% endif %}
+  </details>
+  {% endfor %}
+{% endif %}
+</form>
+<script>
+function filterRows(inp,id){const q=inp.value.toLowerCase();document.querySelectorAll('#'+id+' tbody tr').forEach(r=>r.style.display=r.textContent.toLowerCase().includes(q)?'':'none')}
+</script>
+{% endblock %}

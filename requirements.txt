@@ -1,0 +1,2 @@
+flask>=3.0
+anthropic>=2.18   # optional: only needed for the Claude allocation mode

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Dashboard</h1>
+<div class="stats">
+  <div class="stat"><b>{{ total_students }}</b><span>students</span></div>
+  <div class="stat"><b>{{ allocated }}</b><span>allocated</span></div>
+  <div class="stat"><b>{{ capacity }}</b><span>beds across 14 units</span></div>
+  <div class="stat {% if total_students > capacity %}bad{% endif %}"><b>{{ capacity - allocated }}</b><span>beds free</span></div>
+</div>
+
+<div class="steps card">
+  <h3>Getting started</h3>
+  <ol>
+    <li><a href="{{ url_for('admin_units') }}">Set up units</a>: name, number of rooms, beds per room, gender policy.</li>
+    <li><a href="{{ url_for('admin_students') }}">Upload the student CSV</a>.</li>
+    <li><a href="{{ url_for('admin_allocate') }}">Run the allocation</a>, then <a href="{{ url_for('admin_results') }}">review, edit and export</a>.</li>
+    <li><a href="{{ url_for('admin_ras') }}">Create RA logins</a> and link each RA to their unit.</li>
+  </ol>
+</div>
+
+<h2>Units</h2>
+<div class="unit-grid">
+{% for u in units %}
+  {% set c = counts.get(u.id, 0) %}{% set cap = u.num_rooms * u.beds_per_room %}
+  <a class="unit-tile" href="{{ url_for('ra_unit', unit=u.id) }}">
+    <b>{{ u.name }}</b>
+    <div class="bar"><i style="width: {{ (100 * c / cap) if cap else 0 }}%"></i></div>
+    <small>{{ c }}/{{ cap }} beds · {{ u.num_rooms }} rooms{% if u.gender_policy != 'any' %} · {{ u.gender_policy }}{% endif %}</small>
+    <small class="muted">RA: {{ ras.get(u.id, ['not set'])|join(', ') }}</small>
+  </a>
+{% endfor %}
+</div>
+
+<div class="two-col">
+  <div class="card">
+    <h3>Latest student notes</h3>
+    {% for n in recent_notes %}
+      <div class="log-item"><span class="tag sev-{{ n.severity|lower }}">{{ n.severity }}</span>
+        <b><a href="{{ url_for('ra_student', sid=n.student_id, unit=n.unit_id) }}">{{ n.student_name }}</a></b> · {{ n.category }} · {{ n.unit_name }}<br>
+        <span class="muted small">{{ n.created_at }} by {{ n.author_name }}</span>
+        <p>{{ n.note|truncate(160) }}</p></div>
+    {% else %}<p class="muted">No notes yet.</p>{% endfor %}
+  </div>
+  <div class="card">
+    <h3>Latest rounds</h3>
+    {% for r in recent_rounds %}
+      <div class="log-item"><span class="tag status-{{ loop.index0 }} {{ 'ok' if r.status == 'All clear' else 'warnt' }}">{{ r.status }}</span>
+        <b>{{ r.unit_name }}</b> · {{ r.round_date }} {{ r.start_time }}–{{ r.end_time }} · {{ r.author_name }}
+        {% if r.observations %}<p>{{ r.observations|truncate(140) }}</p>{% endif %}</div>
+    {% else %}<p class="muted">No rounds logged yet.</p>{% endfor %}
+  </div>
+</div>
+{% endblock %}

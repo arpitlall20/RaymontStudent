@@ -1,0 +1,731 @@
+"""Raymont Room Allotment & RA Portal.
+
+Run:  python app.py      then open http://localhost:5000
+All data is stored locally in data/raymont.db.
+"""
+import csv
+import io
+import json
+import os
+import secrets
+from datetime import date, datetime, timedelta
+from functools import wraps
+
+from flask import (Flask, Response, abort, flash, g, redirect, render_template,
+                   request, session, url_for)
+from werkzeug.security import check_password_hash, generate_password_hash
+
+import db
+from allocator import Allocator, unit_stats
+
+app = Flask(__name__)
+
+
+def _secret_key():
+    path = os.path.join(os.path.dirname(db.DB_PATH), "secret.key")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not os.path.exists(path):
+        with open(path, "w") as f:
+            f.write(secrets.token_hex(32))
+    with open(path) as f:
+        return f.read().strip()
+
+
+app.config.update(
+    SECRET_KEY=os.environ.get("RAYMONT_SECRET") or _secret_key(),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    MAX_CONTENT_LENGTH=5 * 1024 * 1024,
+)
+app.teardown_appcontext(db.close_db)
+db.init_db()
+
+NOTE_CATEGORIES = ["General", "Wellbeing", "Academic", "Conduct", "Health", "Roommate / unit conflict",
+                   "Maintenance", "Positive", "Family / contact", "Other"]
+SEVERITIES = ["Info", "Low", "Medium", "High", "Urgent"]
+ROUND_STATUSES = ["All clear", "Minor issue", "Issue - follow up", "Escalated"]
+ROUND_AREAS = ["Corridors", "Kitchen / common room", "Bathrooms", "Fire exits & extinguishers",
+               "Doors & windows secured", "Noise levels", "Laundry", "Outdoor areas"]
+
+# CSV header -> student column. Matching is case/space-insensitive.
+CSV_ALIASES = {
+    "student_code": ["student_id", "student id", "id", "student number", "student_no", "studentnumber", "code"],
+    "name": ["name", "full name", "student name", "full_name"],
+    "first_name": ["first name", "first_name", "given name", "firstname"],
+    "last_name": ["last name", "last_name", "surname", "family name", "lastname"],
+    "email": ["email", "email address", "e-mail"],
+    "phone": ["phone", "mobile", "phone number", "contact"],
+    "gender": ["gender", "sex"],
+    "year_level": ["year", "year level", "year_level", "year of study", "study year"],
+    "course": ["course", "degree", "program", "programme", "studying", "what are you studying", "major"],
+    "faculty": ["faculty", "school", "discipline", "field"],
+    "hobbies": ["hobbies", "interests", "hobbies/interests", "hobbies and interests", "activities"],
+    "personality": ["personality", "nature", "describe yourself", "about me", "temperament", "character"],
+    "sleep_schedule": ["sleep", "sleep schedule", "sleep_schedule", "bedtime", "sleep time", "early bird or night owl"],
+    "cleanliness": ["cleanliness", "tidiness", "clean", "tidy"],
+    "noise_tolerance": ["noise", "noise tolerance", "noise_tolerance"],
+    "social_level": ["social", "social level", "social_level", "sociability", "introvert/extrovert", "introvert or extrovert"],
+    "home_location": ["home", "hometown", "home town", "home_location", "country", "nationality", "state", "from"],
+    "preferred_with": ["preferred with", "preferred_with", "roommate request", "want to live with", "friends", "preferred roommates"],
+    "avoid_with": ["avoid", "avoid_with", "do not place with", "not with"],
+    "other_info": ["notes", "other", "other info", "other_info", "comments", "additional info", "medical", "requirements"],
+}
+STUDENT_FIELDS = ["student_code", "name", "email", "phone", "gender", "year_level", "course", "faculty",
+                  "hobbies", "personality", "sleep_schedule", "cleanliness", "noise_tolerance",
+                  "social_level", "home_location", "preferred_with", "avoid_with", "other_info"]
+
+
+# ------------------------------------------------------------------ auth ---
+
+@app.before_request
+def load_user():
+    g.user = None
+    uid = session.get("uid")
+    if uid:
+        g.user = db.get_db().execute("SELECT * FROM users WHERE id=? AND active=1", (uid,)).fetchone()
+    if request.method == "POST" and request.endpoint not in ("static",):
+        if request.form.get("_csrf") != session.get("csrf"):
+            abort(400, "Form expired, please go back and try again.")
+
+
+@app.context_processor
+def inject():
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_hex(16)
+    return {"csrf": session["csrf"], "user": g.get("user")}
+
+
+def login_required(role=None):
+    def deco(fn):
+        @wraps(fn)
+        def wrapper(*a, **kw):
+            if g.user is None:
+                return redirect(url_for("login", next=request.path))
+            if role and g.user["role"] != role:
+                abort(403)
+            return fn(*a, **kw)
+        return wrapper
+    return deco
+
+
+def has_admin():
+    return db.get_db().execute("SELECT 1 FROM users WHERE role='admin'").fetchone() is not None
+
+
+@app.route("/setup", methods=["GET", "POST"])
+def setup():
+    if has_admin():
+        return redirect(url_for("login"))
+    if request.method == "POST":
+        u = request.form["username"].strip().lower()
+        p = request.form["password"]
+        if not u or len(p) < 8:
+            flash("Choose a username and a password of at least 8 characters.", "error")
+        else:
+            d = db.get_db()
+            d.execute("INSERT INTO users (username, display_name, password_hash, role) VALUES (?,?,?, 'admin')",
+                      (u, request.form.get("display_name") or u, generate_password_hash(p)))
+            d.commit()
+            flash("Admin account created. Please sign in.", "ok")
+            return redirect(url_for("login"))
+    return render_template("setup.html")
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if not has_admin():
+        return redirect(url_for("setup"))
+    if request.method == "POST":
+        row = db.get_db().execute("SELECT * FROM users WHERE username=? AND active=1",
+                                  (request.form["username"].strip().lower(),)).fetchone()
+        if row and check_password_hash(row["password_hash"], request.form["password"]):
+            session.clear()
+            session.permanent = True
+            session["uid"] = row["id"]
+            nxt = request.args.get("next")
+            return redirect(nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") else url_for("home"))
+        flash("Wrong username or password.", "error")
+    return render_template("login.html")
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/")
+@login_required()
+def home():
+    if g.user["role"] == "admin":
+        return redirect(url_for("admin_dashboard"))
+    return redirect(url_for("ra_unit"))
+
+
+# ----------------------------------------------------------------- helpers -
+
+def units_list():
+    return db.get_db().execute("SELECT * FROM units ORDER BY id").fetchall()
+
+
+def students_with_alloc(where="1=1", params=()):
+    return db.get_db().execute(
+        f"""SELECT s.*, a.unit_id, a.room_number, a.locked, a.reason, a.method, u.name AS unit_name
+            FROM students s
+            LEFT JOIN allocations a ON a.student_id = s.id
+            LEFT JOIN units u ON u.id = a.unit_id
+            WHERE s.active=1 AND {where}
+            ORDER BY u.id IS NULL, u.id, a.room_number, s.name""", params).fetchall()
+
+
+def norm_header(h):
+    return " ".join((h or "").replace("﻿", "").strip().lower().replace("_", " ").split())
+
+
+def map_headers(headers):
+    mapping = {}
+    for h in headers:
+        nh = norm_header(h)
+        for field, aliases in CSV_ALIASES.items():
+            if nh == norm_header(field) or nh in [norm_header(a) for a in aliases]:
+                if field not in mapping.values():
+                    mapping[h] = field
+                break
+    # loose match: header contains alias word (e.g. "What are your hobbies?")
+    for h in headers:
+        if h in mapping:
+            continue
+        nh = norm_header(h)
+        for field, aliases in CSV_ALIASES.items():
+            if field in mapping.values() or field in ("student_code",):
+                continue
+            if any(len(a) > 3 and norm_header(a) in nh for a in aliases):
+                mapping[h] = field
+                break
+    return mapping
+
+
+def parse_csv(raw_bytes):
+    text = raw_bytes.decode("utf-8-sig", errors="replace")
+    try:
+        dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.DictReader(io.StringIO(text), dialect=dialect)
+    headers = reader.fieldnames or []
+    mapping = map_headers(headers)
+    rows, skipped = [], 0
+    for r in reader:
+        rec = {f: "" for f in STUDENT_FIELDS}
+        extra = {}
+        first = last = ""
+        for h, v in r.items():
+            if h is None:
+                continue
+            v = (v or "").strip()
+            f = mapping.get(h)
+            if f == "first_name":
+                first = v
+            elif f == "last_name":
+                last = v
+            elif f:
+                rec[f] = v if not rec[f] else rec[f] + "; " + v
+            elif v:
+                extra[h.strip()] = v
+        if not rec["name"]:
+            rec["name"] = (first + " " + last).strip()
+        if not rec["name"]:
+            skipped += 1
+            continue
+        rec["extra_json"] = json.dumps(extra)
+        rows.append(rec)
+    return rows, mapping, skipped
+
+
+# ------------------------------------------------------------------ admin --
+
+@app.route("/admin")
+@login_required("admin")
+def admin_dashboard():
+    d = db.get_db()
+    units = units_list()
+    counts = {r["unit_id"]: r["c"] for r in d.execute(
+        "SELECT a.unit_id, COUNT(*) c FROM allocations a JOIN students s ON s.id=a.student_id "
+        "WHERE s.active=1 AND a.unit_id IS NOT NULL GROUP BY a.unit_id")}
+    ras = {}
+    for r in d.execute("SELECT * FROM users WHERE role='ra' AND active=1"):
+        ras.setdefault(r["unit_id"], []).append(r["display_name"])
+    total_students = d.execute("SELECT COUNT(*) FROM students WHERE active=1").fetchone()[0]
+    allocated = sum(counts.values())
+    capacity = sum(u["num_rooms"] * u["beds_per_room"] for u in units)
+    recent_notes = d.execute(
+        "SELECT n.*, s.name AS student_name, u.name AS unit_name FROM student_notes n "
+        "JOIN students s ON s.id=n.student_id LEFT JOIN units u ON u.id=n.unit_id "
+        "ORDER BY n.created_at DESC LIMIT 8").fetchall()
+    recent_rounds = d.execute(
+        "SELECT r.*, u.name AS unit_name FROM rounds r JOIN units u ON u.id=r.unit_id "
+        "ORDER BY r.round_date DESC, r.start_time DESC LIMIT 8").fetchall()
+    return render_template("admin_dashboard.html", units=units, counts=counts, ras=ras,
+                           total_students=total_students, allocated=allocated, capacity=capacity,
+                           recent_notes=recent_notes, recent_rounds=recent_rounds)
+
+
+@app.route("/admin/units", methods=["GET", "POST"])
+@login_required("admin")
+def admin_units():
+    d = db.get_db()
+    if request.method == "POST":
+        for u in units_list():
+            uid = u["id"]
+            name = request.form.get(f"name_{uid}", u["name"]).strip() or u["name"]
+            try:
+                rooms = max(0, min(100, int(request.form.get(f"rooms_{uid}", u["num_rooms"]))))
+                beds = max(1, min(6, int(request.form.get(f"beds_{uid}", u["beds_per_room"]))))
+            except ValueError:
+                flash(f"{name}: rooms and beds must be numbers.", "error")
+                continue
+            policy = request.form.get(f"policy_{uid}", "any")
+            if policy not in ("any", "female", "male"):
+                policy = "any"
+            d.execute("UPDATE units SET name=?, num_rooms=?, beds_per_room=?, gender_policy=?, notes=? WHERE id=?",
+                      (name, rooms, beds, policy, request.form.get(f"notes_{uid}", ""), uid))
+            # clear room numbers that no longer exist
+            d.execute("UPDATE allocations SET room_number=NULL WHERE unit_id=? AND room_number>?", (uid, rooms))
+        d.commit()
+        flash("Units saved.", "ok")
+        return redirect(url_for("admin_units"))
+    return render_template("admin_units.html", units=units_list())
+
+
+@app.route("/admin/students", methods=["GET", "POST"])
+@login_required("admin")
+def admin_students():
+    d = db.get_db()
+    if request.method == "POST":
+        f = request.files.get("csv")
+        if not f or not f.filename:
+            flash("Choose a CSV file first.", "error")
+            return redirect(url_for("admin_students"))
+        rows, mapping, skipped = parse_csv(f.read())
+        if not rows:
+            flash("No students found. The CSV needs at least a name column (or first/last name).", "error")
+            return redirect(url_for("admin_students"))
+        mode = request.form.get("mode", "append")
+        if mode == "replace":
+            d.execute("UPDATE students SET active=0")
+            d.execute("DELETE FROM allocations")
+        added = updated = 0
+        for r in rows:
+            existing = None
+            if r["student_code"]:
+                existing = d.execute("SELECT id FROM students WHERE student_code=? AND active=1",
+                                     (r["student_code"],)).fetchone()
+            if existing:
+                d.execute(f"UPDATE students SET {', '.join(f + '=?' for f in STUDENT_FIELDS)}, extra_json=? WHERE id=?",
+                          [r[f] for f in STUDENT_FIELDS] + [r["extra_json"], existing["id"]])
+                updated += 1
+            else:
+                d.execute(f"INSERT INTO students ({', '.join(STUDENT_FIELDS)}, extra_json) VALUES ({', '.join('?' * (len(STUDENT_FIELDS) + 1))})",
+                          [r[f] for f in STUDENT_FIELDS] + [r["extra_json"]])
+                added += 1
+        d.commit()
+        used = ", ".join(f"{h} → {v}" for h, v in mapping.items())
+        flash(f"Imported {added} new and updated {updated} students"
+              + (f" ({skipped} rows skipped, no name)" if skipped else "") + f". Columns recognised: {used}", "ok")
+        return redirect(url_for("admin_students"))
+    return render_template("admin_students.html", students=students_with_alloc(), units=units_list(),
+                           fields=CSV_ALIASES)
+
+
+@app.route("/admin/students/new", methods=["GET", "POST"])
+@app.route("/admin/students/<int:sid>/edit", methods=["GET", "POST"])
+@login_required("admin")
+def admin_student_edit(sid=None):
+    d = db.get_db()
+    s = d.execute("SELECT * FROM students WHERE id=?", (sid,)).fetchone() if sid else None
+    if sid and not s:
+        abort(404)
+    if request.method == "POST":
+        if request.form.get("delete") and s:
+            d.execute("UPDATE students SET active=0 WHERE id=?", (sid,))
+            d.execute("DELETE FROM allocations WHERE student_id=?", (sid,))
+            d.commit()
+            flash("Student removed (their RA notes are kept in the archive).", "ok")
+            return redirect(url_for("admin_students"))
+        vals = [request.form.get(f, "").strip() for f in STUDENT_FIELDS]
+        if not vals[1]:
+            flash("Name is required.", "error")
+        else:
+            if s:
+                d.execute(f"UPDATE students SET {', '.join(f + '=?' for f in STUDENT_FIELDS)} WHERE id=?", vals + [sid])
+            else:
+                d.execute(f"INSERT INTO students ({', '.join(STUDENT_FIELDS)}) VALUES ({', '.join('?' * len(STUDENT_FIELDS))})", vals)
+            d.commit()
+            flash("Student saved.", "ok")
+            return redirect(url_for("admin_students"))
+    extra = json.loads(s["extra_json"] or "{}") if s else {}
+    return render_template("admin_student_edit.html", s=s, fields=STUDENT_FIELDS, extra=extra)
+
+
+@app.route("/admin/allocate", methods=["GET", "POST"])
+@login_required("admin")
+def admin_allocate():
+    d = db.get_db()
+    units = [dict(u) for u in units_list()]
+    students = [dict(s) for s in d.execute("SELECT * FROM students WHERE active=1")]
+    if request.method == "POST":
+        if not students:
+            flash("Upload students first.", "error")
+            return redirect(url_for("admin_students"))
+        keep_locked = request.form.get("keep_locked") == "on"
+        locked = {}
+        if keep_locked:
+            for r in d.execute("SELECT * FROM allocations WHERE locked=1 AND unit_id IS NOT NULL"):
+                locked[r["student_id"]] = (r["unit_id"], r["room_number"])
+        method = request.form.get("method", "algorithm")
+        try:
+            seed = int(request.form.get("seed") or 42)
+        except ValueError:
+            seed = 42
+        fixed = 0
+        if method == "claude":
+            key = db.get_setting("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY")
+            if not key:
+                flash("Add an Anthropic API key in Settings to use Claude mode.", "error")
+                return redirect(url_for("admin_allocate"))
+            try:
+                from claude_alloc import allocate_with_claude
+                result, waitlist, fixed = allocate_with_claude(
+                    students, units, locked, key, db.get_setting("claude_model") or None)
+            except Exception as e:  # noqa: BLE001 - show any API/network error to the admin
+                flash(f"Claude mode failed: {e}. Nothing was changed.", "error")
+                return redirect(url_for("admin_allocate"))
+        else:
+            result, waitlist = Allocator(students, units, locked=locked, seed=seed).run()
+
+        d.execute("DELETE FROM allocations")
+        for sid, r in result.items():
+            d.execute("INSERT INTO allocations (student_id, unit_id, room_number, locked, method, reason) VALUES (?,?,?,?,?,?)",
+                      (sid, r["unit_id"], r["room_number"], 1 if sid in locked else 0, method, r["reason"]))
+        d.commit()
+        msg = f"Allocated {len(result)} students using the {'Claude' if method == 'claude' else 'built-in'} method."
+        if fixed:
+            msg += f" {fixed} placements Claude got wrong or missed were fixed by the algorithm."
+        if waitlist:
+            msg += f" {len(waitlist)} students could not be placed (not enough beds) and are listed as unallocated."
+        flash(msg, "ok" if not waitlist else "warn")
+        return redirect(url_for("admin_results"))
+    capacity = sum(u["num_rooms"] * u["beds_per_room"] for u in units)
+    has_key = bool(db.get_setting("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY"))
+    locked_count = d.execute("SELECT COUNT(*) FROM allocations WHERE locked=1").fetchone()[0]
+    return render_template("admin_allocate.html", n_students=len(students), capacity=capacity,
+                           has_key=has_key, locked_count=locked_count)
+
+
+@app.route("/admin/results", methods=["GET", "POST"])
+@login_required("admin")
+def admin_results():
+    d = db.get_db()
+    units = units_list()
+    unit_by_id = {u["id"]: u for u in units}
+    if request.method == "POST":
+        errors = []
+        changes = 0
+        for s in students_with_alloc():
+            sid = s["id"]
+            uval = request.form.get(f"unit_{sid}")
+            if uval is None:
+                continue
+            uid = int(uval) if uval else None
+            rval = request.form.get(f"room_{sid}") or ""
+            room = int(rval) if rval.isdigit() else None
+            if uid and room and room > unit_by_id[uid]["num_rooms"]:
+                errors.append(f"{s['name']}: {unit_by_id[uid]['name']} has only {unit_by_id[uid]['num_rooms']} rooms.")
+                room = None
+            locked = 1 if request.form.get(f"lock_{sid}") else 0
+            if (uid, room, locked) != (s["unit_id"], s["room_number"], s["locked"] or 0):
+                changes += 1
+                reason = s["reason"] if uid == s["unit_id"] else "Moved manually by admin"
+                d.execute("""INSERT INTO allocations (student_id, unit_id, room_number, locked, method, reason, updated_at)
+                             VALUES (?,?,?,?, 'manual', ?, datetime('now','localtime'))
+                             ON CONFLICT(student_id) DO UPDATE SET unit_id=excluded.unit_id,
+                             room_number=excluded.room_number, locked=excluded.locked,
+                             method=CASE WHEN allocations.unit_id IS excluded.unit_id AND allocations.room_number IS excluded.room_number THEN allocations.method ELSE 'manual' END,
+                             reason=excluded.reason, updated_at=excluded.updated_at""",
+                          (sid, uid, room, locked, reason))
+        # capacity check
+        for u in units:
+            rows = d.execute("SELECT room_number, COUNT(*) c FROM allocations a JOIN students s ON s.id=a.student_id "
+                             "WHERE s.active=1 AND unit_id=? GROUP BY room_number", (u["id"],)).fetchall()
+            total = sum(r["c"] for r in rows)
+            if total > u["num_rooms"] * u["beds_per_room"]:
+                errors.append(f"{u['name']} is over capacity ({total} students for {u['num_rooms'] * u['beds_per_room']} beds).")
+            for r in rows:
+                if r["room_number"] and r["c"] > u["beds_per_room"]:
+                    errors.append(f"{u['name']} room {r['room_number']} has {r['c']} students but {u['beds_per_room']} bed(s).")
+        d.commit()
+        flash(f"Saved {changes} change(s).", "ok")
+        for e in errors:
+            flash(e, "warn")
+        return redirect(url_for("admin_results", view=request.args.get("view", "units")))
+
+    students = students_with_alloc()
+    by_unit = {u["id"]: [] for u in units}
+    unallocated = []
+    for s in students:
+        (by_unit[s["unit_id"]] if s["unit_id"] in by_unit else unallocated).append(s)
+    stats = unit_stats(None, {uid: [dict(m) for m in ms] for uid, ms in by_unit.items()})
+    return render_template("admin_results.html", units=units, by_unit=by_unit, unallocated=unallocated,
+                           stats=stats, students=students, view=request.args.get("view", "units"))
+
+
+@app.route("/admin/results/export.csv")
+@login_required("admin")
+def admin_export():
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Unit", "Room", "Student ID", "Name", "Email", "Gender", "Year", "Course", "Faculty",
+                "Hobbies", "Personality", "Sleep", "Cleanliness", "Locked", "Method", "Reason"])
+    for s in students_with_alloc():
+        w.writerow([s["unit_name"] or "UNALLOCATED", s["room_number"] or "", s["student_code"], s["name"], s["email"],
+                    s["gender"], s["year_level"], s["course"], s["faculty"], s["hobbies"], s["personality"],
+                    s["sleep_schedule"], s["cleanliness"], "yes" if s["locked"] else "", s["method"] or "", s["reason"] or ""])
+    return Response(out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename=room_allocation_{date.today()}.csv"})
+
+
+@app.route("/admin/ras", methods=["GET", "POST"])
+@login_required("admin")
+def admin_ras():
+    d = db.get_db()
+    if request.method == "POST":
+        action = request.form.get("action")
+        if action == "create":
+            u = request.form["username"].strip().lower()
+            p = request.form["password"]
+            unit_id = int(request.form["unit_id"])
+            if not u or len(p) < 8:
+                flash("Username required and password must be at least 8 characters.", "error")
+            elif d.execute("SELECT 1 FROM users WHERE username=?", (u,)).fetchone():
+                flash("That username is taken.", "error")
+            else:
+                d.execute("INSERT INTO users (username, display_name, password_hash, role, unit_id) VALUES (?,?,?,'ra',?)",
+                          (u, request.form.get("display_name") or u, generate_password_hash(p), unit_id))
+                d.commit()
+                flash(f"RA account '{u}' created.", "ok")
+        elif action == "update":
+            rid = int(request.form["id"])
+            d.execute("UPDATE users SET unit_id=?, display_name=? WHERE id=? AND role='ra'",
+                      (int(request.form["unit_id"]), request.form["display_name"], rid))
+            if request.form.get("password"):
+                if len(request.form["password"]) < 8:
+                    flash("Password must be at least 8 characters; not changed.", "error")
+                else:
+                    d.execute("UPDATE users SET password_hash=? WHERE id=?",
+                              (generate_password_hash(request.form["password"]), rid))
+            d.commit()
+            flash("RA updated.", "ok")
+        elif action == "toggle":
+            rid = int(request.form["id"])
+            d.execute("UPDATE users SET active=1-active WHERE id=? AND role='ra'", (rid,))
+            d.commit()
+        return redirect(url_for("admin_ras"))
+    ras = d.execute("SELECT * FROM users WHERE role='ra' ORDER BY active DESC, unit_id").fetchall()
+    return render_template("admin_ras.html", ras=ras, units=units_list())
+
+
+@app.route("/admin/settings", methods=["GET", "POST"])
+@login_required("admin")
+def admin_settings():
+    if request.method == "POST":
+        if request.form.get("clear_key"):
+            db.set_setting("anthropic_api_key", "")
+            flash("API key removed.", "ok")
+        elif request.form.get("api_key"):
+            db.set_setting("anthropic_api_key", request.form["api_key"].strip())
+            flash("API key saved locally.", "ok")
+        db.set_setting("claude_model", request.form.get("model", "").strip())
+        if request.form.get("new_password"):
+            if len(request.form["new_password"]) < 8:
+                flash("Password must be at least 8 characters.", "error")
+            else:
+                d = db.get_db()
+                d.execute("UPDATE users SET password_hash=? WHERE id=?",
+                          (generate_password_hash(request.form["new_password"]), g.user["id"]))
+                d.commit()
+                flash("Password changed.", "ok")
+        return redirect(url_for("admin_settings"))
+    key = db.get_setting("anthropic_api_key") or ""
+    return render_template("admin_settings.html", key_set=bool(key), key_tail=key[-4:] if key else "",
+                           env_key=bool(os.environ.get("ANTHROPIC_API_KEY")),
+                           model=db.get_setting("claude_model") or "")
+
+
+# --------------------------------------------------------------- RA portal --
+
+def current_unit_id():
+    """RAs always see their own unit. Admins can look at any unit via ?unit=."""
+    if g.user["role"] == "ra":
+        return g.user["unit_id"]
+    try:
+        return int(request.args.get("unit") or request.form.get("unit") or 1)
+    except ValueError:
+        return 1
+
+
+def require_student_in_unit(sid, unit_id):
+    s = db.get_db().execute(
+        "SELECT s.*, a.unit_id, a.room_number FROM students s LEFT JOIN allocations a ON a.student_id=s.id WHERE s.id=?",
+        (sid,)).fetchone()
+    if not s:
+        abort(404)
+    if g.user["role"] == "ra" and s["unit_id"] != unit_id:
+        abort(403)
+    return s
+
+
+@app.route("/ra")
+@login_required()
+def ra_unit():
+    d = db.get_db()
+    uid = current_unit_id()
+    unit = d.execute("SELECT * FROM units WHERE id=?", (uid,)).fetchone()
+    if not unit:
+        flash("Your account is not linked to a unit. Ask the admin.", "error")
+        return render_template("base.html")
+    students = students_with_alloc("a.unit_id=?", (uid,))
+    rooms = {r: [] for r in range(1, unit["num_rooms"] + 1)}
+    no_room = []
+    for s in students:
+        (rooms[s["room_number"]] if s["room_number"] in rooms else no_room).append(s)
+    note_counts = {r["student_id"]: (r["c"], r["open_c"]) for r in d.execute(
+        "SELECT student_id, COUNT(*) c, SUM(CASE WHEN follow_up=1 AND resolved=0 THEN 1 ELSE 0 END) open_c "
+        "FROM student_notes GROUP BY student_id")}
+    open_followups = d.execute(
+        "SELECT n.*, s.name AS student_name FROM student_notes n JOIN students s ON s.id=n.student_id "
+        "JOIN allocations a ON a.student_id=s.id WHERE a.unit_id=? AND n.follow_up=1 AND n.resolved=0 "
+        "ORDER BY n.created_at DESC", (uid,)).fetchall()
+    last_round = d.execute("SELECT * FROM rounds WHERE unit_id=? ORDER BY round_date DESC, start_time DESC LIMIT 1",
+                           (uid,)).fetchone()
+    ras = d.execute("SELECT display_name FROM users WHERE role='ra' AND active=1 AND unit_id=?", (uid,)).fetchall()
+    return render_template("ra_unit.html", unit=unit, rooms=rooms, no_room=no_room, students=students,
+                           note_counts=note_counts, open_followups=open_followups, last_round=last_round,
+                           units=units_list(), ras=ras, today=date.today().isoformat())
+
+
+@app.route("/ra/student/<int:sid>", methods=["GET", "POST"])
+@login_required()
+def ra_student(sid):
+    d = db.get_db()
+    uid = current_unit_id()
+    s = require_student_in_unit(sid, uid)
+    if request.method == "POST":
+        action = request.form.get("action", "add")
+        if action == "add":
+            text = request.form.get("note", "").strip()
+            cat = request.form.get("category") if request.form.get("category") in NOTE_CATEGORIES else "General"
+            sev = request.form.get("severity") if request.form.get("severity") in SEVERITIES else "Info"
+            if text:
+                d.execute("INSERT INTO student_notes (student_id, unit_id, author_id, author_name, category, severity, note, follow_up) "
+                          "VALUES (?,?,?,?,?,?,?,?)",
+                          (sid, s["unit_id"], g.user["id"], g.user["display_name"], cat, sev, text,
+                           1 if request.form.get("follow_up") else 0))
+                d.commit()
+                flash("Note saved.", "ok")
+        elif action == "resolve":
+            nid = int(request.form["note_id"])
+            d.execute("UPDATE student_notes SET resolved=1 WHERE id=? AND student_id=?", (nid, sid))
+            d.commit()
+            flash("Follow-up marked as resolved.", "ok")
+        return redirect(url_for("ra_student", sid=sid, unit=uid if g.user["role"] == "admin" else None))
+    notes = d.execute("SELECT n.*, u.name AS unit_name FROM student_notes n LEFT JOIN units u ON u.id=n.unit_id "
+                      "WHERE student_id=? ORDER BY created_at DESC", (sid,)).fetchall()
+    extra = json.loads(s["extra_json"] or "{}")
+    unitmates = students_with_alloc("a.unit_id=? AND s.id<>?", (s["unit_id"], sid)) if s["unit_id"] else []
+    return render_template("ra_student.html", s=s, notes=notes, extra=extra, categories=NOTE_CATEGORIES,
+                           severities=SEVERITIES, unit_id=uid, unitmates=unitmates)
+
+
+@app.route("/ra/notes")
+@login_required()
+def ra_notes():
+    d = db.get_db()
+    uid = current_unit_id()
+    q = request.args.get("q", "").strip()
+    cat = request.args.get("category", "")
+    sql = ("SELECT n.*, s.name AS student_name, s.id AS sid FROM student_notes n JOIN students s ON s.id=n.student_id "
+           "LEFT JOIN allocations a ON a.student_id=s.id WHERE (a.unit_id=? OR (n.unit_id=? AND ?='admin'))")
+    params = [uid, uid, g.user["role"]]
+    if q:
+        sql += " AND (n.note LIKE ? OR s.name LIKE ?)"
+        params += [f"%{q}%", f"%{q}%"]
+    if cat:
+        sql += " AND n.category=?"
+        params.append(cat)
+    notes = d.execute(sql + " ORDER BY n.created_at DESC", params).fetchall()
+    unit = d.execute("SELECT * FROM units WHERE id=?", (uid,)).fetchone()
+    return render_template("ra_notes.html", notes=notes, unit=unit, q=q, category=cat,
+                           categories=NOTE_CATEGORIES, units=units_list())
+
+
+@app.route("/ra/rounds", methods=["GET", "POST"])
+@login_required()
+def ra_rounds():
+    d = db.get_db()
+    uid = current_unit_id()
+    unit = d.execute("SELECT * FROM units WHERE id=?", (uid,)).fetchone()
+    if not unit:
+        abort(404)
+    if request.method == "POST":
+        rd = request.form.get("round_date") or date.today().isoformat()
+        status = request.form.get("status") if request.form.get("status") in ROUND_STATUSES else "All clear"
+        d.execute("INSERT INTO rounds (unit_id, author_id, author_name, round_date, start_time, end_time, areas_checked, "
+                  "status, observations, actions_taken) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                  (uid, g.user["id"], g.user["display_name"], rd, request.form.get("start_time"),
+                   request.form.get("end_time"), "; ".join(request.form.getlist("areas")), status,
+                   request.form.get("observations", "").strip(), request.form.get("actions_taken", "").strip()))
+        d.commit()
+        flash("Round logged.", "ok")
+        return redirect(url_for("ra_rounds", unit=uid if g.user["role"] == "admin" else None))
+    start = request.args.get("from") or (date.today() - timedelta(days=30)).isoformat()
+    end = request.args.get("to") or date.today().isoformat()
+    rounds = d.execute("SELECT * FROM rounds WHERE unit_id=? AND round_date BETWEEN ? AND ? "
+                       "ORDER BY round_date DESC, start_time DESC", (uid, start, end)).fetchall()
+    now = datetime.now()
+    return render_template("ra_rounds.html", unit=unit, rounds=rounds, start=start, end=end,
+                           statuses=ROUND_STATUSES, areas=ROUND_AREAS, units=units_list(),
+                           today=now.date().isoformat(), now=now.strftime("%H:%M"))
+
+
+@app.route("/ra/rounds/export.csv")
+@login_required()
+def ra_rounds_export():
+    uid = current_unit_id()
+    rows = db.get_db().execute("SELECT r.*, u.name AS unit_name FROM rounds r JOIN units u ON u.id=r.unit_id "
+                               "WHERE unit_id=? ORDER BY round_date DESC, start_time DESC", (uid,)).fetchall()
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Unit", "Date", "Start", "End", "RA", "Status", "Areas checked", "Observations", "Actions taken", "Logged at"])
+    for r in rows:
+        w.writerow([r["unit_name"], r["round_date"], r["start_time"], r["end_time"], r["author_name"], r["status"],
+                    r["areas_checked"], r["observations"], r["actions_taken"], r["created_at"]])
+    return Response(out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename=rounds_unit{uid}_{date.today()}.csv"})
+
+
+@app.errorhandler(403)
+def forbidden(_e):
+    return render_template("error.html", message="You don't have access to that page."), 403
+
+
+@app.errorhandler(404)
+def not_found(_e):
+    return render_template("error.html", message="Not found."), 404
+
+
+if __name__ == "__main__":
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", 5000))
+    print(f"\n  Raymont Rooms running at http://{'localhost' if host == '127.0.0.1' else host}:{port}\n")
+    app.run(host=host, port=port, debug=False)

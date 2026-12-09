@@ -1,0 +1,95 @@
+# Raymont Rooms & RA Portal
+
+A small web app for allocating students to the 14 units at Raymont and giving each RA a portal for their unit: the students in it, a running notes history per student, and a nightly rounds log.
+
+Everything runs on your own computer. Data is kept in `data/raymont.db` (a single SQLite file). Nothing is sent anywhere unless you switch on the optional Claude allocation mode.
+
+## Run it
+
+You need Python 3.10 or newer.
+
+- **Mac / Linux:** `./run.sh`
+- **Windows:** double-click `run.bat`
+
+Then open http://localhost:5000. The first visit asks you to create the admin account.
+
+Manual alternative: `pip install -r requirements.txt` then `python app.py`.
+
+To let RAs use it from their own phones/laptops on the same network, start it with `HOST=0.0.0.0 ./run.sh` and share `http://<your-computer's-IP>:5000`. For real use across the college, host it on a small server (any machine that can run Python) and put it behind HTTPS.
+
+## Admin workflow
+
+1. **Units**: set each unit's name, number of rooms, beds per room (1 = single rooms), and gender policy (mixed, female only, male only). Capacity updates live.
+2. **Students**: upload a CSV. Try `sample_students.csv` (110 fictional students) first.
+3. **Allocate**: pick the method and run it.
+4. **Results**: see each unit with its fit score, faculty mix and first-year/returner mix. Change anyone's unit or room from the dropdowns, tick **Lock** to keep them there on future re-runs, and **Export CSV**.
+5. **RAs**: create a login for each RA and link it to their unit.
+
+## CSV format
+
+Only a name is required (either `name`, or `first_name` + `last_name`). Headers are matched loosely, so Google/Microsoft Forms exports usually work as they are (e.g. "What are your hobbies?" is recognised as hobbies). Any column the app doesn't recognise is kept and shown on the student's profile.
+
+| Column | Example | Used for |
+|---|---|---|
+| student_id | S24001 | matching on re-upload, friend/avoid requests |
+| name / first_name, last_name | Priya Patel | |
+| email, phone | | shown to the RA |
+| gender | Female / Male / Non-binary | unit gender policy |
+| year | 1 / First year | mixing first-years with returners |
+| course, faculty | Bachelor of Engineering, Engineering | faculty mix |
+| hobbies | soccer, guitar; cooking | shared interests |
+| personality (or "nature") | Quiet and studious, likes routine | traits read from keywords |
+| sleep_schedule | early / flexible / late / 10:30pm / night owl | living-habit match |
+| cleanliness | 1–5 | living-habit match |
+| noise_tolerance | 1–5 | living-habit match |
+| social_level | 1–5 or introvert/extrovert | living-habit match |
+| home_location | Townsville | shown to the RA |
+| preferred_with | Full name or student ID; separate several with `;` | kept together if possible |
+| avoid | Full name or student ID | kept apart |
+| notes | Needs ground-floor access | shown to the RA |
+
+Uploading in **Add / update** mode updates students whose `student_id` already exists. **Replace** archives everyone and clears the allocation; RA notes are kept.
+
+## How the allocation works
+
+**Built-in algorithm (default, offline, instant):**
+
+1. Each student becomes a profile: sleep schedule, tidiness, noise tolerance, social energy, hobbies, personality traits (picked out of free text, e.g. "night owl", "introvert", "tidy"), faculty, year and gender.
+2. Every pair of students gets a compatibility score. Living habits are matched on **similarity**, since a night owl next to an early riser, or a very tidy person with a messy one, is the most common source of unit conflict. Shared hobbies add to the score. A mutual "preferred with" adds a big bonus and an "avoid" a big penalty.
+3. Each unit's score is the average compatibility of its members, plus a **diversity bonus** for a mix of faculties and for mixing first-years with returning students (so freshers have people who know the college), minus heavy penalties for breaking the gender policy.
+4. A greedy pass fills the units evenly, then a local search tries thousands of swaps and moves and keeps every one that improves the total. It uses a fixed random seed, so the same input gives the same result. Change the seed under *Advanced* for a different but equally good arrangement.
+5. Inside a unit: with shared rooms, the most compatible students are paired. With single rooms, early sleepers get neighbouring rooms, and so do night owls.
+
+Every placement comes with a short "why" (shared hobbies, matching sleep schedule and so on) that the admin can see.
+
+The weights are at the top of `allocator.py` (`WEIGHTS`, `FACULTY_DIVERSITY_WEIGHT`, `YEAR_MIX_WEIGHT`, ...) if you want to tune what matters most.
+
+**Claude AI mode (optional):** add an Anthropic API key in **Settings** (get one at console.anthropic.com). The app sends **anonymised** profiles to Claude: names, emails, phone numbers and student IDs are replaced with aliases like `S12`, and names are scrubbed out of free-text answers too. Claude proposes the units and a reason for each student. The app then checks Claude's answer locally (capacity, gender policy, locks); anything invalid or missing is fixed by the built-in algorithm, and rooms are assigned locally. It uses `claude-opus-5-5` by default (you can change the model in Settings) and takes a minute or two. For very large lists (hundreds of students) the built-in algorithm is the better choice.
+
+## RA portal
+
+Each RA signs in and only sees their own unit (enforced on the server, not just hidden in the UI).
+
+- **My unit:** room-by-room view of their students, open follow-ups, and the last round (with a warning if no round has been logged today).
+- **Student page:** full profile from the CSV, the notes history, and an "Add a note" form with category (Wellbeing, Conduct, Academic, Health, ...), severity, and a "needs follow-up" flag that can later be marked resolved. Notes can't be edited or deleted, so the record stays reliable. Notes stay with the **student**, so if a student changes unit, their new RA sees the history.
+- **Student notes:** search and filter every note in the unit.
+- **Nightly rounds:** log date, start/end time, areas checked, status (All clear / Minor issue / Issue – follow up / Escalated), observations and actions taken. The history is filterable by date and exportable to CSV.
+
+Admins can open any unit's portal (unit picker at the top) and see the latest notes and rounds across the college on the dashboard.
+
+## Privacy and security notes
+
+- Passwords are hashed. Sessions expire after 12 hours. Forms are protected against cross-site request forgery.
+- The database file holds sensitive information about students. Keep the computer secure, back up `data/raymont.db`, and don't commit the `data/` folder to a public repo.
+- Before using real student data, check it fits the college's and university's privacy rules on who can see welfare notes.
+
+## Files
+
+```
+app.py              web app (routes for admin + RA portal)
+allocator.py        compatibility scoring and optimisation
+claude_alloc.py     optional Claude mode (anonymise, call API, validate)
+db.py               SQLite schema
+templates/, static/ pages and styling
+sample_students.csv 110 fictional students to try it with
+```

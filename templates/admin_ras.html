@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Resident Advisors</h1>
+<div class="two-col">
+<form method="post" class="card">
+  <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="action" value="create">
+  <h3>Add RA</h3>
+  <label>Name <input name="display_name" required></label>
+  <label>Username <input name="username" required></label>
+  <label>Temporary password (8+ chars) <input name="password" required minlength="8"></label>
+  <label>Unit <select name="unit_id">{% for u in units %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select></label>
+  <button>Create RA login</button>
+</form>
+<div class="card small"><h3>How RAs use it</h3>
+<p>Each RA signs in and only sees their own unit: the students and their rooms, a notes history for each student, and the nightly rounds log. Notes stay with the student, so if a student moves unit the new RA sees the history.</p>
+<p>Admins can open any unit's portal from the dashboard.</p></div>
+</div>
+<div class="card">
+<table>
+<thead><tr><th>Name</th><th>Username</th><th>Unit</th><th>New password</th><th></th><th>Status</th></tr></thead>
+<tbody>
+{% for r in ras %}
+<tr class="{% if not r.active %}muted{% endif %}">
+  <td><form id="ra{{ r.id }}" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}"></form>
+  <input form="ra{{ r.id }}" name="display_name" value="{{ r.display_name }}"></td>
+  <td>{{ r.username }}</td>
+  <td><select form="ra{{ r.id }}" name="unit_id">{% for u in units %}<option value="{{ u.id }}" {% if r.unit_id == u.id %}selected{% endif %}>{{ u.name }}</option>{% endfor %}</select></td>
+  <td><input form="ra{{ r.id }}" name="password" placeholder="leave blank to keep"></td>
+  <td><button form="ra{{ r.id }}" name="action" value="update">Save</button></td>
+  <td><button form="ra{{ r.id }}" name="action" value="toggle" class="secondary">{{ 'Deactivate' if r.active else 'Reactivate' }}</button></td>
+</tr>
+{% else %}<tr><td colspan="6" class="muted">No RAs yet.</td></tr>{% endfor %}
+</tbody></table>
+</div>
+{% endblock %}

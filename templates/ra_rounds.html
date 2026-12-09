@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block content %}
+{% set uq = unit.id if user.role == 'admin' else None %}
+<h1>Nightly rounds · {{ unit.name }}</h1>
+<div class="two-col">
+<form method="post" class="card">
+  <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="unit" value="{{ unit.id }}">
+  <h3>Log a round</h3>
+  <div class="row3">
+    <label>Date <input type="date" name="round_date" value="{{ today }}" required></label>
+    <label>Start <input type="time" name="start_time" value="{{ now }}" required></label>
+    <label>End <input type="time" name="end_time"></label>
+  </div>
+  <fieldset><legend>Areas checked</legend>
+    {% for a in areas %}<label class="check"><input type="checkbox" name="areas" value="{{ a }}" checked> {{ a }}</label>{% endfor %}
+  </fieldset>
+  <label>Status <select name="status">{% for s in statuses %}<option>{{ s }}</option>{% endfor %}</select></label>
+  <label>Observations <textarea name="observations" rows="4" placeholder="e.g. Kitchen left messy, music from room 4 until 11:40, fire door propped open on level 2"></textarea></label>
+  <label>Actions taken / escalation <textarea name="actions_taken" rows="2" placeholder="e.g. Spoke to residents, reported to duty RA, maintenance ticket raised"></textarea></label>
+  <button>Save round</button>
+</form>
+
+<div class="card">
+  <div class="row-between"><h3>History</h3><a class="btn" href="{{ url_for('ra_rounds_export', unit=uq) }}">Export CSV</a></div>
+  <form method="get" class="filters">
+    {% if user.role == 'admin' %}<label>Unit <select name="unit">{% for u in units %}<option value="{{ u.id }}" {% if u.id == unit.id %}selected{% endif %}>{{ u.name }}</option>{% endfor %}</select></label>{% endif %}
+    <label>From <input type="date" name="from" value="{{ start }}"></label>
+    <label>To <input type="date" name="to" value="{{ end }}"></label>
+    <button>Show</button>
+  </form>
+  {% for r in rounds %}
+    <div class="log-item">
+      <span class="tag {{ 'ok' if r.status == 'All clear' else 'warnt' }}">{{ r.status }}</span>
+      <b>{{ r.round_date }}</b> {{ r.start_time }}{% if r.end_time %}–{{ r.end_time }}{% endif %} · {{ r.author_name }}
+      {% if r.areas_checked %}<div class="muted small">Checked: {{ r.areas_checked }}</div>{% endif %}
+      {% if r.observations %}<p class="pre">{{ r.observations }}</p>{% endif %}
+      {% if r.actions_taken %}<p class="pre"><b>Action:</b> {{ r.actions_taken }}</p>{% endif %}
+    </div>
+  {% else %}<p class="muted">No rounds in this period.</p>{% endfor %}
+</div>
+</div>
+{% endblock %}

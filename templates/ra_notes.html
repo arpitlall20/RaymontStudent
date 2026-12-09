@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block content %}
+{% set uq = unit.id if user.role == 'admin' else None %}
+<h1>Student notes · {{ unit.name }}</h1>
+<form method="get" class="card filters">
+  {% if user.role == 'admin' %}<label>Unit <select name="unit">{% for u in units %}<option value="{{ u.id }}" {% if u.id == unit.id %}selected{% endif %}>{{ u.name }}</option>{% endfor %}</select></label>{% endif %}
+  <label>Search <input name="q" value="{{ q }}" placeholder="text or student name"></label>
+  <label>Category <select name="category"><option value="">All</option>{% for c in categories %}<option {% if c == category %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+  <button>Filter</button>
+</form>
+<div class="card">
+{% for n in notes %}
+  <div class="log-item {% if n.follow_up and not n.resolved %}open{% endif %}">
+    <span class="tag sev-{{ n.severity|lower }}">{{ n.severity }}</span>
+    <a href="{{ url_for('ra_student', sid=n.sid, unit=uq) }}"><b>{{ n.student_name }}</b></a> · {{ n.category }}
+    <span class="muted small">· {{ n.created_at }} · {{ n.author_name }}</span>
+    {% if n.follow_up and not n.resolved %}<span class="tag sev-high">follow-up open</span>{% endif %}
+    <p class="pre">{{ n.note }}</p>
+  </div>
+{% else %}<p class="muted">No notes found.</p>{% endfor %}
+</div>
+{% endblock %}

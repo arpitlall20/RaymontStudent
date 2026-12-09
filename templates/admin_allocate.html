@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Run allocation</h1>
+<div class="stats">
+  <div class="stat"><b>{{ n_students }}</b><span>students</span></div>
+  <div class="stat {% if n_students > capacity %}bad{% endif %}"><b>{{ capacity }}</b><span>beds</span></div>
+  <div class="stat"><b>{{ locked_count }}</b><span>locked placements</span></div>
+</div>
+{% if n_students > capacity %}<div class="flash warn">There are more students than beds. {{ n_students - capacity }} will be left unallocated; add rooms in <a href="{{ url_for('admin_units') }}">Units</a>.</div>{% endif %}
+<form method="post" class="card">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <h3>Method</h3>
+  <label class="option"><input type="radio" name="method" value="algorithm" checked>
+    <span><b>Built-in compatibility algorithm</b> (recommended, free, instant, nothing leaves this computer)<br>
+    <span class="muted small">Matches living habits (sleep, tidiness, noise, social energy), rewards shared hobbies and friend requests, keeps "avoid" pairs apart, mixes faculties and first-years with returners, and respects capacity and gender policy. Then optimises with thousands of swaps.</span></span></label>
+  <label class="option"><input type="radio" name="method" value="claude" {% if not has_key %}disabled{% endif %}>
+    <span><b>Claude AI</b> {% if not has_key %}<span class="muted">(add an API key in <a href="{{ url_for('admin_settings') }}">Settings</a> to enable)</span>{% endif %}<br>
+    <span class="muted small">Sends anonymised profiles (no names, emails, phone numbers or student IDs) to the Anthropic API, which reads free-text answers more flexibly and writes a reason for each placement. The result is checked locally and any mistakes are fixed by the built-in algorithm. Takes a minute or two and uses API credit.</span></span></label>
+  <label><input type="checkbox" name="keep_locked" checked> Keep locked students where they are</label>
+  <details><summary>Advanced</summary><label>Random seed (change it to get a different but equally valid arrangement) <input name="seed" value="42" class="num"></label></details>
+  <p class="muted small">Running again replaces the current allocation (except locked students).</p>
+  <button onclick="if(!confirm('This replaces the current allocation for all unlocked students. Continue?'))return false;this.textContent='Allocating…'">Allocate rooms</button>
+</form>
+{% endblock %}

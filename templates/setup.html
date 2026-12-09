@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card narrow">
+  <h1>First-time setup</h1>
+  <p>Create the admin account. The admin configures units, uploads students, runs allocation and creates RA logins.</p>
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <label>Your name <input name="display_name" required></label>
+    <label>Username <input name="username" required autocomplete="username"></label>
+    <label>Password (8+ characters) <input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
+    <button>Create admin</button>
+  </form>
+</div>
+{% endblock %}

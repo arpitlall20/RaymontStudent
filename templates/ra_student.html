@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block content %}
+{% set uq = unit_id if user.role == 'admin' else None %}
+<p><a href="{{ url_for('ra_unit', unit=uq) }}">← Back to unit</a></p>
+<div class="two-col wide-left">
+<div>
+  <div class="card">
+    <h1>{{ s.name }}</h1>
+    <p class="muted">Room {{ s.room_number or '—' }}{% if s.student_code %} · ID {{ s.student_code }}{% endif %}</p>
+    <dl class="profile">
+      {% for label, key in [('Course','course'),('Faculty','faculty'),('Year','year_level'),('Gender','gender'),('Email','email'),('Phone','phone'),('Home','home_location'),('Hobbies','hobbies'),('Personality','personality'),('Sleep','sleep_schedule'),('Cleanliness','cleanliness'),('Noise tolerance','noise_tolerance'),('Social level','social_level'),('Other info','other_info')] %}
+        {% if s[key] %}<dt>{{ label }}</dt><dd>{{ s[key] }}</dd>{% endif %}
+      {% endfor %}
+      {% for k, v in extra.items() %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+    </dl>
+  </div>
+
+  <div class="card">
+    <h3>Notes history ({{ notes|length }})</h3>
+    {% for n in notes %}
+      <div class="log-item {% if n.follow_up and not n.resolved %}open{% endif %}">
+        <span class="tag sev-{{ n.severity|lower }}">{{ n.severity }}</span> <b>{{ n.category }}</b>
+        <span class="muted small">· {{ n.created_at }} · {{ n.author_name }}{% if n.unit_name %} · {{ n.unit_name }}{% endif %}</span>
+        {% if n.follow_up %}
+          {% if n.resolved %}<span class="tag ok">follow-up resolved</span>
+          {% else %}<form method="post" class="inline"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="action" value="resolve"><input type="hidden" name="note_id" value="{{ n.id }}"><input type="hidden" name="unit" value="{{ unit_id }}"><button class="small-btn">Mark follow-up resolved</button></form>{% endif %}
+        {% endif %}
+        <p class="pre">{{ n.note }}</p>
+      </div>
+    {% else %}<p class="muted">No notes yet.</p>{% endfor %}
+  </div>
+</div>
+
+<div>
+  <form method="post" class="card">
+    <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="unit" value="{{ unit_id }}">
+    <h3>Add a note</h3>
+    <label>Category <select name="category">{% for c in categories %}<option>{{ c }}</option>{% endfor %}</select></label>
+    <label>Severity <select name="severity">{% for v in severities %}<option>{{ v }}</option>{% endfor %}</select></label>
+    <label>Note <textarea name="note" rows="6" required placeholder="What happened or what you noticed. Stick to facts: date, time, who was involved, what was said or done, any action taken."></textarea></label>
+    <label><input type="checkbox" name="follow_up"> Needs follow-up</label>
+    <button>Save note</button>
+    <p class="small muted">Notes are permanent (they can't be edited or deleted) so the record stays reliable. Add a new note to correct or update.</p>
+  </form>
+  {% if unitmates %}
+  <div class="card small"><h3>Unitmates</h3>
+  {% for m in unitmates %}<div><a href="{{ url_for('ra_student', sid=m.id, unit=uq) }}">{{ m.name }}</a> <span class="muted">room {{ m.room_number or '—' }}</span></div>{% endfor %}</div>
+  {% endif %}
+</div>
+</div>
+{% endblock %}

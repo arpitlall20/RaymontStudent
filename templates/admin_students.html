@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Students <small class="muted">({{ students|length }})</small></h1>
+<div class="two-col">
+<form method="post" enctype="multipart/form-data" class="card">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <h3>Upload CSV</h3>
+  <label>CSV file <input type="file" name="csv" accept=".csv,text/csv" required></label>
+  <label><input type="radio" name="mode" value="append" checked> Add to / update existing list (matched by student ID)</label>
+  <label><input type="radio" name="mode" value="replace"> Replace everyone (clears current allocation; RA notes are kept)</label>
+  <button>Upload</button>
+  <p class="small muted"><a href="{{ url_for('static', filename='sample_students.csv') }}" download>Download the sample CSV</a> to see the format.</p>
+</form>
+<div class="card small">
+  <h3>Recognised columns</h3>
+  <p>Only a <b>name</b> column is required. Headers are matched flexibly (e.g. a Google Form question "What are your hobbies?" works). Anything else is kept and shown to RAs.</p>
+  <table class="compact">
+  {% for f, al in fields.items() %}<tr><td><code>{{ f }}</code></td><td class="muted">{{ al[:4]|join(', ') }}</td></tr>{% endfor %}
+  </table>
+  <p>Ratings (cleanliness, noise tolerance, social) work best on a 1–5 scale. Sleep: early / flexible / late or a bedtime like 10pm. Separate hobbies with commas or semicolons; separate names in <i>preferred with</i>/<i>avoid</i> with semicolons.</p>
+</div>
+</div>
+
+<div class="card">
+  <div class="row-between"><h3>All students</h3><a class="btn" href="{{ url_for('admin_student_edit') }}">+ Add student</a></div>
+  <input class="filter" placeholder="Filter…" oninput="filterRows(this, 'stu')">
+  <div class="scroll">
+  <table id="stu">
+    <thead><tr><th>Name</th><th>ID</th><th>Gender</th><th>Year</th><th>Course</th><th>Hobbies</th><th>Personality</th><th>Sleep</th><th>Unit</th><th></th></tr></thead>
+    <tbody>
+    {% for s in students %}
+      <tr><td>{{ s.name }}</td><td>{{ s.student_code }}</td><td>{{ s.gender }}</td><td>{{ s.year_level }}</td><td>{{ s.course }}</td>
+        <td>{{ s.hobbies|truncate(40) }}</td><td>{{ s.personality|truncate(40) }}</td><td>{{ s.sleep_schedule }}</td>
+        <td>{{ s.unit_name or '—' }}{% if s.room_number %} / {{ s.room_number }}{% endif %}</td>
+        <td><a href="{{ url_for('admin_student_edit', sid=s.id) }}">Edit</a></td></tr>
+    {% else %}<tr><td colspan="10" class="muted">No students yet. Upload a CSV above.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+  </div>
+</div>
+<script>
+function filterRows(inp,id){const q=inp.value.toLowerCase();document.querySelectorAll('#'+id+' tbody tr').forEach(r=>r.style.display=r.textContent.toLowerCase().includes(q)?'':'none')}
+</script>
+{% endblock %}

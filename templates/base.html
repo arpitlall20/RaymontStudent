@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Raymont Rooms{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="{{ url_for('home') }}">Raymont <span>Rooms &amp; RA Portal</span></a>
+  {% if user %}
+  <nav>
+    {% if user.role == 'admin' %}
+      <a href="{{ url_for('admin_dashboard') }}">Dashboard</a>
+      <a href="{{ url_for('admin_units') }}">Units</a>
+      <a href="{{ url_for('admin_students') }}">Students</a>
+      <a href="{{ url_for('admin_allocate') }}">Allocate</a>
+      <a href="{{ url_for('admin_results') }}">Results</a>
+      <a href="{{ url_for('admin_ras') }}">RAs</a>
+      <a href="{{ url_for('ra_unit') }}">RA portal</a>
+      <a href="{{ url_for('admin_settings') }}">Settings</a>
+    {% else %}
+      <a href="{{ url_for('ra_unit') }}">My unit</a>
+      <a href="{{ url_for('ra_notes') }}">Student notes</a>
+      <a href="{{ url_for('ra_rounds') }}">Nightly rounds</a>
+    {% endif %}
+    <a class="muted" href="{{ url_for('logout') }}">Sign out ({{ user.display_name }})</a>
+  </nav>
+  {% endif %}
+</header>
+<main>
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+    {% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+<footer>All data is stored on this computer only.</footer>
+</body>
+</html>

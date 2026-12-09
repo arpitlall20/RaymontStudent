@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Units</h1>
+<p class="muted">Set how many rooms each unit has and how many students share a room (1 = single rooms). Capacity = rooms × beds.</p>
+<form method="post" class="card">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <table>
+    <thead><tr><th>#</th><th>Name</th><th>Rooms</th><th>Beds / room</th><th>Capacity</th><th>Gender policy</th><th>Notes (e.g. accessible, quiet floor)</th></tr></thead>
+    <tbody>
+    {% for u in units %}
+      <tr>
+        <td>{{ u.id }}</td>
+        <td><input name="name_{{ u.id }}" value="{{ u.name }}"></td>
+        <td><input type="number" class="num" min="0" max="100" name="rooms_{{ u.id }}" value="{{ u.num_rooms }}" oninput="cap({{ u.id }})"></td>
+        <td><input type="number" class="num" min="1" max="6" name="beds_{{ u.id }}" value="{{ u.beds_per_room }}" oninput="cap({{ u.id }})"></td>
+        <td id="cap_{{ u.id }}">{{ u.num_rooms * u.beds_per_room }}</td>
+        <td><select name="policy_{{ u.id }}">
+          {% for p in ['any','female','male'] %}<option value="{{ p }}" {% if u.gender_policy == p %}selected{% endif %}>{{ {'any':'Mixed / any','female':'Female only','male':'Male only'}[p] }}</option>{% endfor %}
+        </select></td>
+        <td><input name="notes_{{ u.id }}" value="{{ u.notes or '' }}"></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><td></td><td><b>Total</b></td><td></td><td></td><td id="cap_total"></td><td colspan="2"></td></tr></tfoot>
+  </table>
+  <button>Save units</button>
+</form>
+<script>
+function cap(id){const r=+document.querySelector(`[name=rooms_${id}]`).value||0,b=+document.querySelector(`[name=beds_${id}]`).value||0;document.getElementById('cap_'+id).textContent=r*b;tot()}
+function tot(){let t=0;document.querySelectorAll('[id^=cap_]:not(#cap_total)').forEach(e=>t+=+e.textContent);document.getElementById('cap_total').textContent=t}
+tot();
+</script>
+{% endblock %}
