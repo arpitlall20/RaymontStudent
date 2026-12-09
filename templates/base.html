@@ -11,7 +11,7 @@
   <a class="brand" href="{{ url_for('home') }}">Raymont <span>Rooms &amp; RA Portal</span></a>
   {% if user %}
   <nav>
-    {% if user.role == 'admin' %}
+    {% if is_admin %}
       <a href="{{ url_for('admin_dashboard') }}">Dashboard</a>
       <a href="{{ url_for('admin_units') }}">Units</a>
       <a href="{{ url_for('admin_students') }}">Students</a>

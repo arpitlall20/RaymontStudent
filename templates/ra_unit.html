@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-{% if user.role == 'admin' %}
+{% if is_admin %}
 <form class="unit-switch" method="get"><label>Viewing unit
   <select name="unit" onchange="this.form.submit()">{% for u in units %}<option value="{{ u.id }}" {% if u.id == unit.id %}selected{% endif %}>{{ u.name }}</option>{% endfor %}</select></label></form>
 {% endif %}
@@ -8,8 +8,8 @@
   <div><h1>{{ unit.name }}</h1>
   <p class="muted">{{ students|length }} students · {{ unit.num_rooms }} rooms{% if ras %} · RA: {{ ras|map(attribute='display_name')|join(', ') }}{% endif %}</p></div>
   <div>
-    <a class="btn primary" href="{{ url_for('ra_rounds', unit=unit.id if user.role == 'admin' else None) }}">+ Log tonight's round</a>
-    <a class="btn" href="{{ url_for('ra_notes', unit=unit.id if user.role == 'admin' else None) }}">All notes</a>
+    <a class="btn primary" href="{{ url_for('ra_rounds', unit=unit.id if is_admin else None) }}">+ Log tonight's round</a>
+    <a class="btn" href="{{ url_for('ra_notes', unit=unit.id if is_admin else None) }}">All notes</a>
   </div>
 </div>
 
@@ -18,7 +18,7 @@
     <h3>Open follow-ups</h3>
     {% for n in open_followups %}
       <div class="log-item"><span class="tag sev-{{ n.severity|lower }}">{{ n.severity }}</span>
-        <a href="{{ url_for('ra_student', sid=n.student_id, unit=unit.id if user.role == 'admin' else None) }}"><b>{{ n.student_name }}</b></a> · {{ n.category }} · <span class="muted small">{{ n.created_at }}</span>
+        <a href="{{ url_for('ra_student', sid=n.student_id, unit=unit.id if is_admin else None) }}"><b>{{ n.student_name }}</b></a> · {{ n.category }} · <span class="muted small">{{ n.created_at }}</span>
         <p>{{ n.note|truncate(140) }}</p></div>
     {% else %}<p class="muted">Nothing to follow up.</p>{% endfor %}
   </div>
@@ -40,7 +40,7 @@
     <div class="room-no">Room {{ r }}</div>
     {% for s in occ %}
       {% set nc = note_counts.get(s.id) %}
-      <a class="person" href="{{ url_for('ra_student', sid=s.id, unit=unit.id if user.role == 'admin' else None) }}">
+      <a class="person" href="{{ url_for('ra_student', sid=s.id, unit=unit.id if is_admin else None) }}">
         <b>{{ s.name }}</b>
         <span class="muted small">{{ s.course }}{% if s.year_level %} · Yr {{ s.year_level }}{% endif %}</span>
         {% if nc %}<span class="tag">{{ nc[0] }} note{{ 's' if nc[0] != 1 }}</span>{% if nc[1] %}<span class="tag sev-high">{{ nc[1] }} follow-up</span>{% endif %}{% endif %}
@@ -50,7 +50,7 @@
 {% endfor %}
 {% if no_room %}
   <div class="room"><div class="room-no">No room set</div>
-  {% for s in no_room %}<a class="person" href="{{ url_for('ra_student', sid=s.id, unit=unit.id if user.role == 'admin' else None) }}"><b>{{ s.name }}</b></a>{% endfor %}</div>
+  {% for s in no_room %}<a class="person" href="{{ url_for('ra_student', sid=s.id, unit=unit.id if is_admin else None) }}"><b>{{ s.name }}</b></a>{% endfor %}</div>
 {% endif %}
 </div>
 {% endblock %}

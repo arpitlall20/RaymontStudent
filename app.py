@@ -75,11 +75,20 @@ def _bootstrap_admin():
                          "VALUES (?,?,?, 'admin', 1)", (username, username, generate_password_hash(password)))
         conn.commit()
         print(f"[recovery] Admin '{username}' reset. Remove RESET_ADMIN_PASSWORD from the environment now.")
-    elif conn.execute("SELECT 1 FROM users WHERE role='admin'").fetchone() is None:
+    elif conn.execute("SELECT 1 FROM users WHERE role IN ('admin','sra')").fetchone() is None:
         conn.execute("INSERT INTO users (username, display_name, password_hash, role) VALUES (?,?,?, 'admin')",
                      (username, username, generate_password_hash(password)))
         conn.commit()
     conn.close()
+
+
+# Roles: "admin" and "sra" (Senior RA) both have full access; "ra" sees one unit.
+ROLES = {"ra": "RA", "sra": "SRA", "admin": "Admin"}
+FULL_ACCESS_ROLES = ("admin", "sra")
+
+
+def is_full_access(user):
+    return user is not None and user["role"] in FULL_ACCESS_ROLES
 
 
 def _pw_stamp(password_hash):
@@ -175,10 +184,11 @@ def inject():
         session["csrf"] = secrets.token_hex(16)
     user = g.get("user")
     reset_count = 0
-    if user is not None and user["role"] == "admin":
+    if user is not None and is_full_access(user):
         reset_count = db.get_db().execute(
             "SELECT COUNT(*) FROM users WHERE reset_requested IS NOT NULL AND active=1").fetchone()[0]
-    return {"csrf": session["csrf"], "user": user, "reset_count": reset_count}
+    return {"csrf": session["csrf"], "user": user, "reset_count": reset_count,
+            "is_admin": is_full_access(user), "role_names": ROLES}
 
 
 def login_required(role=None):
@@ -187,7 +197,9 @@ def login_required(role=None):
         def wrapper(*a, **kw):
             if g.user is None:
                 return redirect(url_for("login", next=request.path))
-            if role and g.user["role"] != role:
+            if role == "admin" and not is_full_access(g.user):
+                abort(403)
+            elif role and role != "admin" and g.user["role"] != role:
                 abort(403)
             return fn(*a, **kw)
         return wrapper
@@ -195,7 +207,7 @@ def login_required(role=None):
 
 
 def has_admin():
-    return db.get_db().execute("SELECT 1 FROM users WHERE role='admin'").fetchone() is not None
+    return db.get_db().execute("SELECT 1 FROM users WHERE role IN ('admin','sra')").fetchone() is not None
 
 
 @app.route("/setup", methods=["GET", "POST"])
@@ -299,7 +311,7 @@ def logout():
 @app.route("/")
 @login_required()
 def home():
-    if g.user["role"] == "admin":
+    if is_full_access(g.user):
         return redirect(url_for("admin_dashboard"))
     return redirect(url_for("ra_unit"))
 
@@ -647,7 +659,7 @@ def admin_ras():
         action = request.form.get("action")
         if action == "create":
             u = request.form["username"].strip().lower()
-            role = "admin" if request.form.get("role") == "admin" else "ra"
+            role = request.form.get("role") if request.form.get("role") in ROLES else "ra"
             unit_id = int(request.form["unit_id"]) if role == "ra" else None
             pw = request.form.get("password", "").strip() or temp_password()
             if not re.fullmatch(r"[a-z0-9._-]{2,40}", u):
@@ -666,8 +678,8 @@ def admin_ras():
             target = d.execute("SELECT * FROM users WHERE id=?", (int(request.form["id"]),)).fetchone()
             if not target:
                 abort(404)
-            active_admins = d.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1").fetchone()[0]
-            is_last_admin = target["role"] == "admin" and target["active"] and active_admins <= 1
+            active_admins = d.execute("SELECT COUNT(*) FROM users WHERE role IN ('admin','sra') AND active=1").fetchone()[0]
+            is_last_admin = is_full_access(target) and target["active"] and active_admins <= 1
             if action == "update":
                 if target["role"] == "ra":
                     d.execute("UPDATE users SET unit_id=?, display_name=? WHERE id=?",
@@ -795,7 +807,7 @@ def ra_student(sid):
             d.execute("UPDATE student_notes SET resolved=1 WHERE id=? AND student_id=?", (nid, sid))
             d.commit()
             flash("Follow-up marked as resolved.", "ok")
-        return redirect(url_for("ra_student", sid=sid, unit=uid if g.user["role"] == "admin" else None))
+        return redirect(url_for("ra_student", sid=sid, unit=uid if is_full_access(g.user) else None))
     notes = d.execute("SELECT n.*, u.name AS unit_name FROM student_notes n LEFT JOIN units u ON u.id=n.unit_id "
                       "WHERE student_id=? ORDER BY created_at DESC", (sid,)).fetchall()
     extra = json.loads(s["extra_json"] or "{}")
@@ -813,8 +825,8 @@ def ra_notes():
     cat = request.args.get("category", "")
     sql = ("SELECT n.*, s.name AS student_name, s.id AS sid FROM student_notes n JOIN students s ON s.id=n.student_id "
            "LEFT JOIN allocations a ON a.student_id=s.id WHERE (a.unit_id=?"
-           + (" OR n.unit_id=?)" if g.user["role"] == "admin" else ")"))
-    params = [uid, uid] if g.user["role"] == "admin" else [uid]
+           + (" OR n.unit_id=?)" if is_full_access(g.user) else ")"))
+    params = [uid, uid] if is_full_access(g.user) else [uid]
     if q:
         sql += " AND (LOWER(n.note) LIKE ? OR LOWER(s.name) LIKE ?)"
         params += [f"%{q.lower()}%", f"%{q.lower()}%"]
@@ -845,7 +857,7 @@ def ra_rounds():
                    request.form.get("observations", "").strip(), request.form.get("actions_taken", "").strip(), db.now_local()))
         d.commit()
         flash("Round logged.", "ok")
-        return redirect(url_for("ra_rounds", unit=uid if g.user["role"] == "admin" else None))
+        return redirect(url_for("ra_rounds", unit=uid if is_full_access(g.user) else None))
     start = request.args.get("from") or (db.today_local() - timedelta(days=30)).isoformat()
     end = request.args.get("to") or db.today_local().isoformat()
     rounds = d.execute("SELECT * FROM rounds WHERE unit_id=? AND round_date BETWEEN ? AND ? "

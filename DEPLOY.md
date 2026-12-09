@@ -57,7 +57,8 @@ You'll use two free services:
 - **Someone forgot their password:** they click **Forgot your password?** on the sign-in page and enter their username. The admin sees the request at the top of **Staff** (with a number on the menu). The admin presses **Create temporary password** (or **Reset password** next to anyone in the list) and passes the one-time password on in person or by private message. When the person signs in with it, they must choose their own password straight away. There's no email involved.
 - **New RA:** add them under **Staff**, choosing their unit, and deactivate the old RA. Notes and rounds history stays.
 - **RA moves unit:** change their unit in the Staff table and press **Save**.
-- **Handing over admin:** add the new person with the **Admin** role. They sign in, then deactivate the old admin account. The app won't let you deactivate yourself or the last active admin, so you can't lock everyone out by accident.
+- **Roles:** **RA** sees only their own unit. **SRA** (Senior RA) and **Admin** both have full access: every unit, all notes and rounds, allocation, and staff accounts.
+- **Handing over admin:** add the new person with the **Admin** or **SRA** role. They sign in, then deactivate the old admin account. The app won't let you deactivate yourself or the last active Admin/SRA, so you can't lock everyone out by accident.
 - Deactivating someone, or resetting their password, signs them out immediately.
 
 ### Recovering the admin account (if no admin can sign in)

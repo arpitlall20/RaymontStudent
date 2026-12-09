@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-{% set uq = unit_id if user.role == 'admin' else None %}
+{% set uq = unit_id if is_admin else None %}
 <p><a href="{{ url_for('ra_unit', unit=uq) }}">← Back to unit</a></p>
 <div class="two-col wide-left">
 <div>

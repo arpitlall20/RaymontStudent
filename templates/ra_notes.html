@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
-{% set uq = unit.id if user.role == 'admin' else None %}
+{% set uq = unit.id if is_admin else None %}
 <h1>Student notes · {{ unit.name }}</h1>
 <form method="get" class="card filters">
-  {% if user.role == 'admin' %}<label>Unit <select name="unit">{% for u in units %}<option value="{{ u.id }}" {% if u.id == unit.id %}selected{% endif %}>{{ u.name }}</option>{% endfor %}</select></label>{% endif %}
+  {% if is_admin %}<label>Unit <select name="unit">{% for u in units %}<option value="{{ u.id }}" {% if u.id == unit.id %}selected{% endif %}>{{ u.name }}</option>{% endfor %}</select></label>{% endif %}
   <label>Search <input name="q" value="{{ q }}" placeholder="text or student name"></label>
   <label>Category <select name="category"><option value="">All</option>{% for c in categories %}<option {% if c == category %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
   <button>Filter</button>

@@ -35,6 +35,7 @@
   <label>Role
     <select name="role" onchange="document.getElementById('unitpick').style.display = this.value === 'ra' ? '' : 'none'">
       <option value="ra">RA (sees one unit)</option>
+      <option value="sra">SRA – Senior RA (full access)</option>
       <option value="admin">Admin (full access)</option>
     </select></label>
   <label id="unitpick">Unit <select name="unit_id">{% for u in units %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select></label>
@@ -47,7 +48,8 @@
   <li><b>New RA for a unit:</b> add them here and pick the unit. Deactivate the old RA. Their notes and rounds stay in the history.</li>
   <li><b>RA moves to another unit:</b> change the unit in the table below and press Save.</li>
   <li><b>Forgot password:</b> press <i>Reset password</i>. You'll get a one-time temporary password to pass on, and they set their own when they sign in. RAs can also send a request from the "Forgot your password?" link on the sign-in page, and it appears at the top of this page.</li>
-  <li><b>Handing over admin:</b> add the new person as an Admin, then deactivate your own admin account from theirs. There must always be at least one active admin.</li>
+  <li><b>SRAs and Admins</b> have the same full access: every unit, notes, rounds, allocation and staff accounts. The role name is just a label.</li>
+  <li><b>Handing over admin:</b> add the new person as an Admin or SRA, then deactivate your own admin account from theirs. There must always be at least one active Admin or SRA.</li>
   <li>Deactivating someone or resetting their password signs them out straight away.</li>
 </ul></div>
 </div>
@@ -63,7 +65,7 @@
   <td>{{ r.username }}{% if r.id == user.id %} <span class="tag">you</span>{% endif %}
     {% if r.must_change_password %}<div class="small muted">temporary password</div>{% endif %}
     {% if not r.active %}<div class="small">deactivated</div>{% endif %}</td>
-  <td>{{ 'Admin' if r.role == 'admin' else 'RA' }}</td>
+  <td>{{ role_names.get(r.role, r.role) }}</td>
   <td>{% if r.role == 'ra' %}<select form="u{{ r.id }}" name="unit_id">{% for u in units %}<option value="{{ u.id }}" {% if r.unit_id == u.id %}selected{% endif %}>{{ u.name }}</option>{% endfor %}</select>{% else %}<span class="muted">all</span>{% endif %}</td>
   <td class="small">{{ r.last_login or '—' }}</td>
   <td><button form="u{{ r.id }}" name="action" value="update" class="secondary">Save</button></td>

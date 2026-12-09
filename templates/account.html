@@ -2,7 +2,7 @@
 {% block content %}
 <div class="card narrow">
   <h1>My account</h1>
-  <p class="muted">{{ user.display_name }} · {{ user.username }} · {{ 'Admin' if user.role == 'admin' else 'RA' }}</p>
+  <p class="muted">{{ user.display_name }} · {{ user.username }} · {{ role_names.get(user.role, user.role) }}</p>
   {% if user.must_change_password %}<div class="flash warn">You're using a temporary password. Choose your own to continue.</div>{% endif %}
   <form method="post">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
