@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card narrow">
+  <h1>Forgot your password?</h1>
+  {% if sent %}
+    <div class="flash ok">Thanks. If that username exists, the admin can now see your request. They'll give you a temporary password (in person or by message), and you'll choose a new one when you sign in.</div>
+    <p><a href="{{ url_for('login') }}">Back to sign in</a></p>
+  {% else %}
+    <p>Enter your username and we'll let the admin know you need a reset. You can also just ask them directly.</p>
+    <form method="post">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label>Username <input name="username" required autofocus autocomplete="username"></label>
+      <button>Request a reset</button>
+    </form>
+    <p class="small muted">Admin locked out? See "Recovering the admin account" in DEPLOY.md.</p>
+    <p><a href="{{ url_for('login') }}">Back to sign in</a></p>
+  {% endif %}
+</div>
+{% endblock %}

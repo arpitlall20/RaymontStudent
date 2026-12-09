@@ -21,6 +21,7 @@ Then open http://localhost:5000. The first visit asks you to create the admin ac
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string. When set, all data is stored there (shared). |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Creates the first admin on a hosted install (the setup page is disabled online). |
+| `RESET_ADMIN_PASSWORD` | Admin recovery: any new value resets `ADMIN_USERNAME` to `ADMIN_PASSWORD` once. |
 | `RAYMONT_SECRET` | Secret key for sign-in sessions. Set it to a long random value when hosted. |
 | `APP_TIMEZONE` | Time zone used for note and round timestamps. Default `Australia/Brisbane`. |
 
@@ -30,7 +31,7 @@ Then open http://localhost:5000. The first visit asks you to create the admin ac
 2. **Students**: upload a CSV. Try `sample_students.csv` (110 fictional students) first.
 3. **Allocate**: pick the method and run it.
 4. **Results**: see each unit with its fit score, faculty mix and first-year/returner mix. Change anyone's unit or room from the dropdowns, tick **Lock** to keep them there on future re-runs, and **Export CSV**.
-5. **RAs**: create a login for each RA and link it to their unit.
+5. **Staff**: create a login for each RA and link it to their unit (or add more admins). Reset forgotten passwords here; see [DEPLOY.md](DEPLOY.md#passwords-and-staff-changes).
 
 ## CSV format
 

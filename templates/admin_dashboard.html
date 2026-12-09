@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h1>Dashboard</h1>
+{% if reset_count %}<div class="flash warn">{{ reset_count }} staff member{{ 's have' if reset_count != 1 else ' has' }} asked for a password reset. <a href="{{ url_for('admin_ras') }}">Go to Staff</a>.</div>{% endif %}
 <div class="stats">
   <div class="stat"><b>{{ total_students }}</b><span>students</span></div>
   <div class="stat"><b>{{ allocated }}</b><span>allocated</span></div>

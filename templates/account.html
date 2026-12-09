@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="card narrow">
+  <h1>My account</h1>
+  <p class="muted">{{ user.display_name }} · {{ user.username }} · {{ 'Admin' if user.role == 'admin' else 'RA' }}</p>
+  {% if user.must_change_password %}<div class="flash warn">You're using a temporary password. Choose your own to continue.</div>{% endif %}
+  <form method="post">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <label>Current {{ 'temporary ' if user.must_change_password }}password <input type="password" name="current_password" required autocomplete="current-password"></label>
+    <label>New password (8+ characters) <input type="password" name="new_password" required minlength="8" autocomplete="new-password"></label>
+    <label>New password again <input type="password" name="confirm_password" required minlength="8" autocomplete="new-password"></label>
+    <button>Change password</button>
+  </form>
+  <p class="small muted">Changing your password signs you out on every other phone or laptop.</p>
+</div>
+{% endblock %}

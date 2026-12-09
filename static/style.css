@@ -71,3 +71,6 @@ fieldset{border:1px solid var(--line);border-radius:8px;margin:0 0 12px}
 .filter{max-width:300px;margin-bottom:10px}
 .unit-switch{margin-bottom:8px}.unit-switch label{display:flex;gap:8px;align-items:center}.unit-switch select{width:auto}
 .steps ol{margin:0;padding-left:20px}
+.badge{background:#fff;color:var(--accent);border-radius:9px;padding:0 6px;font-size:12px;font-weight:700}
+.temp-pass{border-color:#abefc6;background:#f6fef9}
+.big-pass code{font-size:22px;padding:4px 10px;background:#fff;border:1px dashed var(--ok);border-radius:6px}

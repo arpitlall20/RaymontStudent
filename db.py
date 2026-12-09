@@ -206,6 +206,20 @@ def init_db():
         if stmt.strip():
             conn.execute(stmt)
     conn.commit()
+    # columns added after the first release (safe to run every start)
+    for col, decl in [("must_change_password", "INTEGER NOT NULL DEFAULT 0"),
+                      ("reset_requested", "TEXT"),
+                      ("last_login", "TEXT")]:
+        try:
+            if IS_POSTGRES:
+                conn.execute(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {col} {decl}")
+            else:
+                cols = [r["name"] for r in conn.execute("PRAGMA table_info(users)")]
+                if col not in cols:
+                    conn.execute(f"ALTER TABLE users ADD COLUMN {col} {decl}")
+            conn.commit()
+        except Exception:  # noqa: BLE001
+            conn.rollback()
     if conn.execute("SELECT COUNT(*) FROM units").fetchone()[0] == 0:
         for i in range(1, 15):
             conn.execute("INSERT INTO units (id, name, num_rooms, beds_per_room) VALUES (?, ?, 8, 1)",

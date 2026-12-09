@@ -1,35 +1,76 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>Resident Advisors</h1>
+<h1>Staff accounts</h1>
+
+{% if show_temp %}
+<div class="card temp-pass">
+  <h3>Temporary password for <code>{{ show_temp.username }}</code></h3>
+  <p class="big-pass"><code id="tp">{{ show_temp.password }}</code> <button type="button" class="secondary small-btn" onclick="navigator.clipboard.writeText(document.getElementById('tp').textContent);this.textContent='Copied'">Copy</button></p>
+  <p class="small">Give this to them in person or by private message. It is shown <b>only once</b>. When they sign in with it, they'll be asked to choose their own password.</p>
+</div>
+{% endif %}
+
+{% if reset_requests %}
+<div class="card warn-card">
+  <h3>Password reset requests</h3>
+  {% for u in reset_requests %}
+  <div class="row-between log-item">
+    <span><b>{{ u.display_name }}</b> ({{ u.username }}) asked on {{ u.reset_requested }}</span>
+    <span>
+      <form method="post" class="inline"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ u.id }}">
+        <button name="action" value="reset">Create temporary password</button>
+        <button name="action" value="dismiss" class="secondary">Dismiss</button></form>
+    </span>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
 <div class="two-col">
 <form method="post" class="card">
   <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="action" value="create">
-  <h3>Add RA</h3>
+  <h3>Add a staff member</h3>
   <label>Name <input name="display_name" required></label>
-  <label>Username <input name="username" required></label>
-  <label>Temporary password (8+ chars) <input name="password" required minlength="8"></label>
-  <label>Unit <select name="unit_id">{% for u in units %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select></label>
-  <button>Create RA login</button>
+  <label>Username <input name="username" required pattern="[A-Za-z0-9._\-]{2,40}" placeholder="e.g. riya.s"></label>
+  <label>Role
+    <select name="role" onchange="document.getElementById('unitpick').style.display = this.value === 'ra' ? '' : 'none'">
+      <option value="ra">RA (sees one unit)</option>
+      <option value="admin">Admin (full access)</option>
+    </select></label>
+  <label id="unitpick">Unit <select name="unit_id">{% for u in units %}<option value="{{ u.id }}">{{ u.name }}</option>{% endfor %}</select></label>
+  <label>Password <input name="password" placeholder="leave blank to generate one" autocomplete="off"></label>
+  <button>Create login</button>
+  <p class="small muted">New staff always choose their own password the first time they sign in.</p>
 </form>
-<div class="card small"><h3>How RAs use it</h3>
-<p>Each RA signs in and only sees their own unit: the students and their rooms, a notes history for each student, and the nightly rounds log. Notes stay with the student, so if a student moves unit the new RA sees the history.</p>
-<p>Admins can open any unit's portal from the dashboard.</p></div>
+<div class="card small"><h3>When staff change</h3>
+<ul>
+  <li><b>New RA for a unit:</b> add them here and pick the unit. Deactivate the old RA. Their notes and rounds stay in the history.</li>
+  <li><b>RA moves to another unit:</b> change the unit in the table below and press Save.</li>
+  <li><b>Forgot password:</b> press <i>Reset password</i>. You'll get a one-time temporary password to pass on, and they set their own when they sign in. RAs can also send a request from the "Forgot your password?" link on the sign-in page, and it appears at the top of this page.</li>
+  <li><b>Handing over admin:</b> add the new person as an Admin, then deactivate your own admin account from theirs. There must always be at least one active admin.</li>
+  <li>Deactivating someone or resetting their password signs them out straight away.</li>
+</ul></div>
 </div>
-<div class="card">
+
+<div class="card scroll">
 <table>
-<thead><tr><th>Name</th><th>Username</th><th>Unit</th><th>New password</th><th></th><th>Status</th></tr></thead>
+<thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Unit</th><th>Last sign-in</th><th></th><th></th><th></th></tr></thead>
 <tbody>
-{% for r in ras %}
+{% for r in staff %}
 <tr class="{% if not r.active %}muted{% endif %}">
-  <td><form id="ra{{ r.id }}" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}"></form>
-  <input form="ra{{ r.id }}" name="display_name" value="{{ r.display_name }}"></td>
-  <td>{{ r.username }}</td>
-  <td><select form="ra{{ r.id }}" name="unit_id">{% for u in units %}<option value="{{ u.id }}" {% if r.unit_id == u.id %}selected{% endif %}>{{ u.name }}</option>{% endfor %}</select></td>
-  <td><input form="ra{{ r.id }}" name="password" placeholder="leave blank to keep"></td>
-  <td><button form="ra{{ r.id }}" name="action" value="update">Save</button></td>
-  <td><button form="ra{{ r.id }}" name="action" value="toggle" class="secondary">{{ 'Deactivate' if r.active else 'Reactivate' }}</button></td>
+  <td><form id="u{{ r.id }}" method="post"><input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ r.id }}"></form>
+    <input form="u{{ r.id }}" name="display_name" value="{{ r.display_name }}"></td>
+  <td>{{ r.username }}{% if r.id == user.id %} <span class="tag">you</span>{% endif %}
+    {% if r.must_change_password %}<div class="small muted">temporary password</div>{% endif %}
+    {% if not r.active %}<div class="small">deactivated</div>{% endif %}</td>
+  <td>{{ 'Admin' if r.role == 'admin' else 'RA' }}</td>
+  <td>{% if r.role == 'ra' %}<select form="u{{ r.id }}" name="unit_id">{% for u in units %}<option value="{{ u.id }}" {% if r.unit_id == u.id %}selected{% endif %}>{{ u.name }}</option>{% endfor %}</select>{% else %}<span class="muted">all</span>{% endif %}</td>
+  <td class="small">{{ r.last_login or '—' }}</td>
+  <td><button form="u{{ r.id }}" name="action" value="update" class="secondary">Save</button></td>
+  <td>{% if r.active and r.id != user.id %}<button form="u{{ r.id }}" name="action" value="reset" class="secondary" onclick="return confirm('Create a new temporary password for {{ r.username }}? Their current password stops working.')">Reset password</button>{% endif %}</td>
+  <td>{% if r.id != user.id %}<button form="u{{ r.id }}" name="action" value="toggle" class="{{ 'danger' if r.active else 'secondary' }}">{{ 'Deactivate' if r.active else 'Reactivate' }}</button>{% endif %}</td>
 </tr>
-{% else %}<tr><td colspan="6" class="muted">No RAs yet.</td></tr>{% endfor %}
+{% endfor %}
 </tbody></table>
 </div>
 {% endblock %}

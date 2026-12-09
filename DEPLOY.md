@@ -38,9 +38,9 @@ You'll use two free services:
 ## Step 3: First sign-in
 
 1. Open your Render address and sign in with the ADMIN_USERNAME and ADMIN_PASSWORD you chose.
-2. Go to **Settings** and change your password. After that, the password stored on Render is only used if the database is ever empty again.
+2. Go to **My account** and change your password. After that, the password stored on Render is only used to create the first admin, or for recovery (see below).
 3. Set up the **Units**, upload the student CSV under **Students**, then run **Allocate**.
-4. Under **RAs**, create a login for each RA and pick their unit. Send each RA the web address and their username and password. They can add the site to their phone's home screen so it works like an app.
+4. Under **Staff**, create a login for each RA and pick their unit. Send each RA the web address and their username and password. They can add the site to their phone's home screen so it works like an app.
 
 ---
 
@@ -50,7 +50,27 @@ You'll use two free services:
 - **Updates go out automatically.** When new code is pushed to the GitHub repository, Render redeploys it. Your data stays in Neon and isn't touched.
 - **Backups.** Neon keeps the data safe, but it's still a good idea to use **Results → Export CSV** and the **Export CSV** button on the rounds page now and then, for example at the end of each semester.
 - **Claude mode (optional).** To use the Claude allocation method, add an Anthropic API key in the app's **Settings** page.
-- **Forgot the admin password?** In Render, open the service, go to **Environment**, and check ADMIN_USERNAME and ADMIN_PASSWORD. Those are only used to create the very first admin. If you're locked out, ask for help resetting it in the database.
+
+## Passwords and staff changes
+
+- **Everyone can change their own password** under **My account**. Doing so signs them out on their other devices.
+- **Someone forgot their password:** they click **Forgot your password?** on the sign-in page and enter their username. The admin sees the request at the top of **Staff** (with a number on the menu). The admin presses **Create temporary password** (or **Reset password** next to anyone in the list) and passes the one-time password on in person or by private message. When the person signs in with it, they must choose their own password straight away. There's no email involved.
+- **New RA:** add them under **Staff**, choosing their unit, and deactivate the old RA. Notes and rounds history stays.
+- **RA moves unit:** change their unit in the Staff table and press **Save**.
+- **Handing over admin:** add the new person with the **Admin** role. They sign in, then deactivate the old admin account. The app won't let you deactivate yourself or the last active admin, so you can't lock everyone out by accident.
+- Deactivating someone, or resetting their password, signs them out immediately.
+
+### Recovering the admin account (if no admin can sign in)
+
+1. In Render, open the **raymont-rooms** service and go to **Environment**.
+2. Set **ADMIN_USERNAME** to the admin username you want to recover (or a new one), and **ADMIN_PASSWORD** to a new temporary password.
+3. Add a variable **RESET_ADMIN_PASSWORD** with any new value, e.g. `reset-1`. Save. Render restarts the app.
+4. Sign in with that username and temporary password, then choose a new password when asked.
+5. Delete the RESET_ADMIN_PASSWORD variable. Each value only works once, so leaving it there by mistake won't keep resetting the password. Use a different value, e.g. `reset-2`, if you ever need recovery again.
+
+### Optional extra: email reset links
+
+The app doesn't send emails, so resets go through the admin. If you'd prefer a "send me a reset link" email, it can be added with a free email service (e.g. Resend or Brevo). That needs a sending domain or address and one more API key in Render.
 
 ## Privacy checklist (this is student welfare data)
 
@@ -58,7 +78,7 @@ You'll use two free services:
 - **Where the data lives:** the database is in Neon's Sydney region, in Australia. The app server runs in Render's Singapore region, the closest Render region to Brisbane. That means student information passes through Singapore while a page loads, but it is only stored in Sydney.
 - **The GitHub repository is public.** It holds only the code and the made-up sample CSV, never real student data, which lives only in Neon. You can still make it private: GitHub repo → Settings → Change visibility. If you do, Render needs permission to read it, which it asks for when you connect GitHub.
 - **Before you load real data,** check with the college (Dean of Students / Head of Residential Life) that they're happy for RA welfare notes to be kept in this system. Tell students how their survey answers will be used, and agree who keeps the admin login.
-- **When an RA leaves,** deactivate their login under **RAs**. Their notes and rounds stay in the history.
+- **When an RA leaves,** deactivate their login under **Staff**. Their notes and rounds stay in the history.
 - **Only share the Neon connection string and the Render dashboard with people who should have full access to all the data.**
 
 ## Running it on one computer instead

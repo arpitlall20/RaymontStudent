@@ -7,6 +7,7 @@ import csv
 import io
 import json
 import os
+import re
 import secrets
 from datetime import date, datetime, timedelta
 from functools import wraps
@@ -56,11 +57,48 @@ def _bootstrap_admin():
     if not username or not password:
         return
     conn = db.connect()
-    if conn.execute("SELECT 1 FROM users WHERE role='admin'").fetchone() is None:
+    # RESET_ADMIN_PASSWORD is applied once per distinct value, so a forgotten setting
+    # doesn't keep resetting the password every time the server restarts.
+    reset_code = os.environ.get("RESET_ADMIN_PASSWORD", "").strip()
+    used = conn.execute("SELECT value FROM settings WHERE key='admin_recovery_used'").fetchone()
+    reset = bool(reset_code) and reset_code.lower() not in ("0", "false", "no") and (not used or used["value"] != reset_code)
+    existing = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+    if reset:
+        conn.execute("INSERT INTO settings (key, value) VALUES ('admin_recovery_used', ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (reset_code,))
+        # Recovery: make ADMIN_USERNAME an active admin with ADMIN_PASSWORD (must change it after signing in)
+        if existing:
+            conn.execute("UPDATE users SET password_hash=?, role='admin', active=1, must_change_password=1 WHERE id=?",
+                         (generate_password_hash(password), existing["id"]))
+        else:
+            conn.execute("INSERT INTO users (username, display_name, password_hash, role, must_change_password) "
+                         "VALUES (?,?,?, 'admin', 1)", (username, username, generate_password_hash(password)))
+        conn.commit()
+        print(f"[recovery] Admin '{username}' reset. Remove RESET_ADMIN_PASSWORD from the environment now.")
+    elif conn.execute("SELECT 1 FROM users WHERE role='admin'").fetchone() is None:
         conn.execute("INSERT INTO users (username, display_name, password_hash, role) VALUES (?,?,?, 'admin')",
                      (username, username, generate_password_hash(password)))
         conn.commit()
     conn.close()
+
+
+def _pw_stamp(password_hash):
+    """Short fingerprint of the password hash kept in the session: when a password
+    changes, every other signed-in session for that user is signed out."""
+    return (password_hash or "")[-16:]
+
+
+def temp_password():
+    words = ["koala", "wattle", "river", "jacaranda", "possum", "mango", "brolga", "harbour", "kookaburra", "banksia"]
+    return f"{secrets.choice(words)}-{secrets.choice(words)}-{secrets.randbelow(900) + 100}"
+
+
+def password_problem(pw, username=""):
+    if len(pw) < 8:
+        return "Password must be at least 8 characters."
+    if username and pw.lower() == username.lower():
+        return "Password can't be the same as the username."
+    return None
 
 
 _bootstrap_admin()
@@ -120,16 +158,27 @@ def load_user():
     uid = session.get("uid")
     if uid:
         g.user = db.get_db().execute("SELECT * FROM users WHERE id=? AND active=1", (uid,)).fetchone()
+        if g.user is None or session.get("pw") != _pw_stamp(g.user["password_hash"]):
+            g.user = None
+            session.pop("uid", None)
     if request.method == "POST" and request.endpoint not in ("static",):
         if request.form.get("_csrf") != session.get("csrf"):
             abort(400, "Form expired, please go back and try again.")
+    if g.user is not None and g.user["must_change_password"] and request.endpoint not in ("account", "logout"):
+        flash("Please choose a new password to continue.", "warn")
+        return redirect(url_for("account"))
 
 
 @app.context_processor
 def inject():
     if "csrf" not in session:
         session["csrf"] = secrets.token_hex(16)
-    return {"csrf": session["csrf"], "user": g.get("user")}
+    user = g.get("user")
+    reset_count = 0
+    if user is not None and user["role"] == "admin":
+        reset_count = db.get_db().execute(
+            "SELECT COUNT(*) FROM users WHERE reset_requested IS NOT NULL AND active=1").fetchone()[0]
+    return {"csrf": session["csrf"], "user": user, "reset_count": reset_count}
 
 
 def login_required(role=None):
@@ -186,11 +235,54 @@ def login():
             session.clear()
             session.permanent = True
             session["uid"] = row["id"]
+            session["pw"] = _pw_stamp(row["password_hash"])
+            d = db.get_db()
+            d.execute("UPDATE users SET last_login=? WHERE id=?", (db.now_local(), row["id"]))
+            d.commit()
             nxt = request.args.get("next")
             return redirect(nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") else url_for("home"))
         _failed_logins.setdefault(uname, []).append(datetime.now().timestamp())
         flash("Wrong username or password.", "error")
     return render_template("login.html")
+
+
+@app.route("/account", methods=["GET", "POST"])
+@login_required()
+def account():
+    if request.method == "POST":
+        current = request.form.get("current_password", "")
+        new = request.form.get("new_password", "")
+        if not check_password_hash(g.user["password_hash"], current):
+            flash("Your current password is wrong.", "error")
+        elif new != request.form.get("confirm_password", ""):
+            flash("The two new passwords don't match.", "error")
+        elif password_problem(new, g.user["username"]):
+            flash(password_problem(new, g.user["username"]), "error")
+        elif check_password_hash(g.user["password_hash"], new):
+            flash("Choose a password different from the current one.", "error")
+        else:
+            h = generate_password_hash(new)
+            d = db.get_db()
+            d.execute("UPDATE users SET password_hash=?, must_change_password=0, reset_requested=NULL WHERE id=?",
+                      (h, g.user["id"]))
+            d.commit()
+            session["pw"] = _pw_stamp(h)  # stay signed in here; other devices are signed out
+            flash("Password changed. You've been signed out on your other devices.", "ok")
+            return redirect(url_for("home"))
+    return render_template("account.html")
+
+
+@app.route("/forgot", methods=["GET", "POST"])
+def forgot():
+    if request.method == "POST":
+        uname = request.form.get("username", "").strip().lower()
+        d = db.get_db()
+        if uname:
+            d.execute("UPDATE users SET reset_requested=? WHERE username=? AND active=1", (db.now_local(), uname))
+            d.commit()
+        # Same message whether or not the username exists, so it can't be used to guess usernames
+        return render_template("forgot.html", sent=True)
+    return render_template("forgot.html", sent=False)
 
 
 @app.route("/healthz")
@@ -549,41 +641,64 @@ def admin_export():
 @app.route("/admin/ras", methods=["GET", "POST"])
 @login_required("admin")
 def admin_ras():
+    """Staff accounts: RAs and admins."""
     d = db.get_db()
     if request.method == "POST":
         action = request.form.get("action")
         if action == "create":
             u = request.form["username"].strip().lower()
-            p = request.form["password"]
-            unit_id = int(request.form["unit_id"])
-            if not u or len(p) < 8:
-                flash("Username required and password must be at least 8 characters.", "error")
+            role = "admin" if request.form.get("role") == "admin" else "ra"
+            unit_id = int(request.form["unit_id"]) if role == "ra" else None
+            pw = request.form.get("password", "").strip() or temp_password()
+            if not re.fullmatch(r"[a-z0-9._-]{2,40}", u):
+                flash("Username: 2–40 letters, numbers, dots, dashes or underscores.", "error")
+            elif password_problem(pw, u):
+                flash(password_problem(pw, u), "error")
             elif d.execute("SELECT 1 FROM users WHERE username=?", (u,)).fetchone():
                 flash("That username is taken.", "error")
             else:
-                d.execute("INSERT INTO users (username, display_name, password_hash, role, unit_id) VALUES (?,?,?,'ra',?)",
-                          (u, request.form.get("display_name") or u, generate_password_hash(p), unit_id))
+                d.execute("INSERT INTO users (username, display_name, password_hash, role, unit_id, must_change_password) "
+                          "VALUES (?,?,?,?,?,1)",
+                          (u, request.form.get("display_name") or u, generate_password_hash(pw), role, unit_id))
                 d.commit()
-                flash(f"RA account '{u}' created.", "ok")
-        elif action == "update":
-            rid = int(request.form["id"])
-            d.execute("UPDATE users SET unit_id=?, display_name=? WHERE id=? AND role='ra'",
-                      (int(request.form["unit_id"]), request.form["display_name"], rid))
-            if request.form.get("password"):
-                if len(request.form["password"]) < 8:
-                    flash("Password must be at least 8 characters; not changed.", "error")
+                session["show_temp"] = {"username": u, "password": pw}
+        else:
+            target = d.execute("SELECT * FROM users WHERE id=?", (int(request.form["id"]),)).fetchone()
+            if not target:
+                abort(404)
+            active_admins = d.execute("SELECT COUNT(*) FROM users WHERE role='admin' AND active=1").fetchone()[0]
+            is_last_admin = target["role"] == "admin" and target["active"] and active_admins <= 1
+            if action == "update":
+                if target["role"] == "ra":
+                    d.execute("UPDATE users SET unit_id=?, display_name=? WHERE id=?",
+                              (int(request.form["unit_id"]), request.form["display_name"], target["id"]))
                 else:
-                    d.execute("UPDATE users SET password_hash=? WHERE id=?",
-                              (generate_password_hash(request.form["password"]), rid))
-            d.commit()
-            flash("RA updated.", "ok")
-        elif action == "toggle":
-            rid = int(request.form["id"])
-            d.execute("UPDATE users SET active=1-active WHERE id=? AND role='ra'", (rid,))
-            d.commit()
+                    d.execute("UPDATE users SET display_name=? WHERE id=?", (request.form["display_name"], target["id"]))
+                d.commit()
+                flash(f"Saved {target['username']}.", "ok")
+            elif action == "reset":
+                pw = temp_password()
+                d.execute("UPDATE users SET password_hash=?, must_change_password=1, reset_requested=NULL WHERE id=?",
+                          (generate_password_hash(pw), target["id"]))
+                d.commit()
+                session["show_temp"] = {"username": target["username"], "password": pw}
+            elif action == "toggle":
+                if target["id"] == g.user["id"]:
+                    flash("You can't deactivate your own account.", "error")
+                elif is_last_admin:
+                    flash("You can't deactivate the last admin. Add another admin first.", "error")
+                else:
+                    d.execute("UPDATE users SET active=1-active WHERE id=?", (target["id"],))
+                    d.commit()
+                    flash(f"{target['username']} {'deactivated' if target['active'] else 'reactivated'}.", "ok")
+            elif action == "dismiss":
+                d.execute("UPDATE users SET reset_requested=NULL WHERE id=?", (target["id"],))
+                d.commit()
         return redirect(url_for("admin_ras"))
-    ras = d.execute("SELECT * FROM users WHERE role='ra' ORDER BY active DESC, unit_id").fetchall()
-    return render_template("admin_ras.html", ras=ras, units=units_list())
+    staff = d.execute("SELECT * FROM users ORDER BY active DESC, role, unit_id, username").fetchall()
+    requests_ = [u for u in staff if u["reset_requested"] and u["active"]]
+    return render_template("admin_ras.html", staff=staff, units=units_list(), reset_requests=requests_,
+                           show_temp=session.pop("show_temp", None))
 
 
 @app.route("/admin/settings", methods=["GET", "POST"])
@@ -597,15 +712,6 @@ def admin_settings():
             db.set_setting("anthropic_api_key", request.form["api_key"].strip())
             flash("API key saved locally.", "ok")
         db.set_setting("claude_model", request.form.get("model", "").strip())
-        if request.form.get("new_password"):
-            if len(request.form["new_password"]) < 8:
-                flash("Password must be at least 8 characters.", "error")
-            else:
-                d = db.get_db()
-                d.execute("UPDATE users SET password_hash=? WHERE id=?",
-                          (generate_password_hash(request.form["new_password"]), g.user["id"]))
-                d.commit()
-                flash("Password changed.", "ok")
         return redirect(url_for("admin_settings"))
     key = db.get_setting("anthropic_api_key") or ""
     return render_template("admin_settings.html", key_set=bool(key), key_tail=key[-4:] if key else "",

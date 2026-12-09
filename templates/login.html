@@ -8,6 +8,6 @@
     <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
     <button>Sign in</button>
   </form>
-  <p class="muted small">RAs: ask the admin for your login.</p>
+  <p class="small"><a href="{{ url_for('forgot') }}">Forgot your password?</a></p>
 </div>
 {% endblock %}
