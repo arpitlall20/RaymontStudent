@@ -905,6 +905,24 @@ def roster_data():
     return weeks, prefs, assigned
 
 
+def min_picks_for(user_id, semester, sem_weeks, exceptions=None):
+    """How many weeks (Preferred + Available) this RA must pick in this semester."""
+    base = int(db.get_setting("roster_min_picks", "4"))
+    if exceptions is None:
+        row = db.get_db().execute("SELECT min_picks FROM duty_exceptions WHERE user_id=? AND semester=?",
+                                  (user_id, semester)).fetchone()
+        exc = row["min_picks"] if row else None
+    else:
+        exc = exceptions.get((user_id, semester))
+    required = exc if exc is not None else base
+    return max(0, min(required, len(sem_weeks)))
+
+
+def load_exceptions():
+    return {(r["user_id"], r["semester"]): r["min_picks"]
+            for r in db.get_db().execute("SELECT * FROM duty_exceptions")}
+
+
 def week_label(w):
     try:
         start = date.fromisoformat(w["week_start"])
@@ -923,9 +941,24 @@ def roster_view():
     published = db.get_setting("roster_published", "0") == "1"
     can_mark = g.user["role"] in ("ra", "sra")
     if request.method == "POST":
-        if not can_mark or not is_open:
+        if not can_mark or not is_open or published:
             flash("Preferences are closed right now.", "error")
             return redirect(url_for("roster_view"))
+        submitted = {w["id"]: request.form.get(f"pref_{w['id']}", "") for w in weeks}
+        problems = []
+        for sem, sem_weeks in roster.by_semester(weeks).items():
+            need = min_picks_for(g.user["id"], sem, sem_weeks)
+            picked = sum(1 for w in sem_weeks if submitted[w["id"]] in ("preferred", "available"))
+            if picked < need:
+                problems.append(f"{sem or 'This semester'}: you picked {picked} week(s), please mark at least {need} "
+                                f"as Preferred or Available")
+        if problems:
+            for msg in problems:
+                flash(msg + ". Nothing was saved yet.", "error")
+            flash("If you really can't do that many weeks, ask an admin or SRA for an exception.", "warn")
+            for w in weeks:  # show what they entered so they don't lose it
+                prefs[(g.user["id"], w["id"])] = submitted[w["id"]] or None
+            return roster_page(weeks, prefs, assigned, is_open, published, can_mark)
         for w in weeks:
             v = request.form.get(f"pref_{w['id']}", "")
             if v in roster.PREFS:
@@ -937,12 +970,23 @@ def roster_view():
         d.commit()
         flash("Your preferences are saved. You can change them until the roster is published.", "ok")
         return redirect(url_for("roster_view"))
+    return roster_page(weeks, prefs, assigned, is_open, published, can_mark)
+
+
+def roster_page(weeks, prefs, assigned, is_open, published, can_mark):
+    d = db.get_db()
     names = {u["id"]: u["display_name"] for u in d.execute("SELECT id, display_name FROM users")}
+    semesters = roster.by_semester(weeks)
+    status = {}
+    for sem, sem_weeks in semesters.items():
+        need = min_picks_for(g.user["id"], sem, sem_weeks)
+        picked = sum(1 for w in sem_weeks if prefs.get((g.user["id"], w["id"])) in ("preferred", "available"))
+        status[sem] = {"need": need, "picked": picked}
     for w in weeks:
         w["names"] = sorted(names.get(u, "?") for u in assigned.get(w["id"], set()))
         w["mine"] = g.user["id"] in assigned.get(w["id"], set())
         w["my_pref"] = prefs.get((g.user["id"], w["id"]), "")
-    return render_template("roster.html", semesters=roster.by_semester(weeks), weeks=weeks, is_open=is_open,
+    return render_template("roster.html", semesters=semesters, sem_status=status, weeks=weeks, is_open=is_open,
                            published=published, can_mark=can_mark, quota=int(db.get_setting("roster_quota", "1")),
                            prefs=roster.PREFS, deadline=db.get_setting("roster_deadline", ""),
                            my_count=sum(1 for w in weeks if w["mine"]))
@@ -999,10 +1043,29 @@ def admin_roster():
             db.set_setting("roster_deadline", request.form.get("deadline", "").strip())
             try:
                 db.set_setting("roster_quota", str(max(1, min(10, int(request.form.get("quota") or 1)))))
+                if request.form.get("min_picks", "").strip():
+                    db.set_setting("roster_min_picks", str(max(0, min(30, int(request.form["min_picks"])))))
             except ValueError:
                 pass
             d.commit()
             flash("Roster saved.", "ok")
+        elif action == "exception":
+            try:
+                uid_ = int(request.form["exc_user"])
+                n = max(0, min(30, int(request.form.get("exc_min") or 0)))
+            except (KeyError, ValueError):
+                flash("Pick an RA and a number.", "error")
+                return redirect(url_for("admin_roster"))
+            sem = request.form.get("exc_semester", "")
+            d.execute("INSERT INTO duty_exceptions (user_id, semester, min_picks) VALUES (?,?,?) "
+                      "ON CONFLICT(user_id, semester) DO UPDATE SET min_picks=excluded.min_picks", (uid_, sem, n))
+            d.commit()
+            flash(f"Exception saved: that RA now needs to pick at least {n} week(s) in {sem}.", "ok")
+        elif action and action.startswith("unexcept:"):
+            uid_, sem = action[len("unexcept:"):].split(":", 1)
+            d.execute("DELETE FROM duty_exceptions WHERE user_id=? AND semester=?", (int(uid_), sem))
+            d.commit()
+            flash("Exception removed.", "ok")
         elif action and action.startswith("spread:"):
             sem = action[len("spread:"):]
             sem_weeks = [w for w in weeks if (w["semester"] or "") == sem]
@@ -1036,9 +1099,33 @@ def admin_roster():
     staff = roster_staff()
     quota = int(db.get_setting("roster_quota", "1"))
     week_info, sem_info = roster.analyse(weeks, staff, prefs, assigned, quota)
+    exceptions = load_exceptions()
+    names = {u["id"]: u["display_name"] for u in staff}
+    for sem, sem_weeks in roster.by_semester(weeks).items():
+        info = sem_info[sem]
+        not_submitted, below = [], []
+        for u in staff:
+            r = info["per_ra"][u["id"]]
+            r["need"] = min_picks_for(u["id"], sem, sem_weeks, exceptions)
+            r["picks"] = sum(1 for w in sem_weeks if prefs.get((u["id"], w["id"])) in ("preferred", "available"))
+            r["exception"] = exceptions.get((u["id"], sem))
+            if r["answered"] == 0:
+                r["flag"] = "not submitted"
+                not_submitted.append(names[u["id"]])
+            elif r["picks"] < r["need"]:
+                r["flag"] = f"only {r['picks']}/{r['need']}"
+                below.append(f"{names[u['id']]} ({r['picks']}/{r['need']})")
+            else:
+                r["flag"] = ""
+        if not_submitted:
+            info["issues"].insert(0, ("bad", f"Haven't submitted preferences: {', '.join(not_submitted)}"))
+        if below:
+            info["issues"].insert(0, ("bad", f"Below the minimum of weeks picked: {', '.join(below)}"))
+        info["exceptions"] = [(u, exceptions[(u["id"], sem)]) for u in staff if (u["id"], sem) in exceptions]
     return render_template("admin_roster.html", semesters=roster.by_semester(weeks), staff=staff, prefs=prefs,
                            assigned=assigned, week_info=week_info, sem_info=sem_info, quota=quota,
                            pref_names=roster.PREFS, has_weeks=bool(weeks),
+                           min_picks=int(db.get_setting("roster_min_picks", "4")),
                            is_open=db.get_setting("roster_open", "1") == "1",
                            published=db.get_setting("roster_published", "0") == "1",
                            deadline=db.get_setting("roster_deadline", ""),

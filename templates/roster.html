@@ -12,7 +12,7 @@
     <b>How it works:</b> each RA does <b>{{ quota }}</b> duty week{{ 's' if quota != 1 }} per semester. Mark every week below:
     <span class="tag ok">Preferred</span> weeks you'd like, <span class="tag">Available</span> weeks you could do,
     <span class="tag sev-high">Can't do</span> weeks you can't do at all (exams, placements, travel).
-    You'll never be put on a "Can't do" week. The more weeks you mark Preferred or Available, the easier it is to give everyone a week they like.
+    You'll never be put on a "Can't do" week. <b>Mark at least {{ sem_status.values()|map(attribute='need')|max if sem_status else 4 }} weeks per semester as Preferred or Available</b> (if you can't, ask an admin or SRA for an exception). The more weeks you mark Preferred or Available, the easier it is to give everyone a week they like.
     {% if deadline %}<br><b>Please answer by {{ deadline }}.</b>{% endif %}
   </div>
 {% elif can_mark %}
@@ -25,8 +25,11 @@
 <input type="hidden" name="_csrf" value="{{ csrf }}">
 {% for sem, sem_weeks in semesters.items() %}
 <div class="card">
-  <h3>{{ sem or 'Weeks' }}</h3>
-  <table>
+  <div class="row-between"><h3>{{ sem or 'Weeks' }}</h3>
+  {% if can_mark and not published %}{% set st = sem_status[sem] %}
+    <span class="{{ 'ok-text' if st.picked >= st.need else 'bad-text' }}" id="count{{ loop.index }}" data-need="{{ st.need }}">Picked {{ st.picked }} of at least {{ st.need }}</span>
+  {% endif %}</div>
+  <table data-sem="{{ loop.index }}">
     <thead><tr><th>Week</th>{% if can_mark %}<th>Your preference</th>{% endif %}{% if published %}<th>On duty</th>{% endif %}<th>Notes</th></tr></thead>
     <tbody>
     {% for w in sem_weeks %}
@@ -52,4 +55,13 @@
 {% endfor %}
 {% if can_mark and is_open and not published and weeks %}<button>Save my preferences</button>{% endif %}
 </form>
+<script>
+// live counter of Preferred + Available picks per semester
+document.querySelectorAll('table[data-sem]').forEach(t => {
+  const out = document.getElementById('count' + t.dataset.sem); if (!out) return;
+  const upd = () => { const n = t.querySelectorAll('input[value=preferred]:checked, input[value=available]:checked').length;
+    const need = +out.dataset.need; out.textContent = `Picked ${n} of at least ${need}`; out.className = n >= need ? 'ok-text' : 'bad-text'; };
+  t.addEventListener('change', upd); upd();
+});
+</script>
 {% endblock %}

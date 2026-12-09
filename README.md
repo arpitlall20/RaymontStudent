@@ -91,7 +91,7 @@ Admins/SRAs open **Duty roster**:
 
 1. **Add a semester's weeks**: semester name, first Monday, number of weeks.
 2. **Spread RAs evenly** sets how many RAs each week needs, so the spots match the number of RAs × weeks each (default 1 week per RA per semester, changeable).
-3. RAs open **Duty roster** in their portal and mark each week **Preferred**, **Available** or **Can't do**.
+3. RAs open **Duty roster** in their portal and mark each week **Preferred**, **Available** or **Can't do**. They must mark at least **4 weeks per semester** as Preferred or Available (changeable under *Min. weeks each RA must pick*). Otherwise the app won't save their answers. The admin grid flags RAs who haven't submitted or are below the minimum, and an admin/SRA can give one RA an exception for a semester (e.g. "min 2").
 4. **Auto-assign**, then fix anything flagged, **Save** and **Publish**. RAs then see the final roster, and preferences close.
 
 How conflicts are handled:

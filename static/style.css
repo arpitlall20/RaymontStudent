@@ -87,3 +87,7 @@ table.roster td.cell{text-align:center;vertical-align:middle;border-left:1px sol
 .legend{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:middle;margin:0 2px 0 8px}
 .bad-text{color:var(--bad);font-weight:600}.warn-text{color:var(--warn)}
 .wk-label{width:150px;padding:3px 6px;margin:2px 0}
+.flag-pill{font-size:10px;background:#fee4e2;color:var(--bad);border-radius:8px;padding:0 4px;margin-top:2px;font-weight:600}
+.ok-text{color:var(--ok);font-weight:600}
+.exceptions{margin:10px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.exc-form select{width:auto}.exc-form{display:inline-flex;gap:4px;align-items:center}

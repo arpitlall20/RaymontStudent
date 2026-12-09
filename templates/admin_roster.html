@@ -56,6 +56,7 @@
 <div class="card row-between">
   <span class="filters">
     <label>Weeks per RA per semester <input type="number" class="num" name="quota" value="{{ quota }}" min="1" max="10"></label>
+    <label>Min. weeks each RA must pick <input type="number" class="num" name="min_picks" value="{{ min_picks }}" min="0" max="30"></label>
     <label>Preference deadline (shown to RAs) <input name="deadline" value="{{ deadline }}" placeholder="e.g. Fri 14 Feb"></label>
   </span>
   <button name="action" value="save">Save changes</button>
@@ -74,7 +75,9 @@
   <table class="roster">
     <thead><tr><th>Week</th><th>Need</th>
       {% for u in staff %}<th class="rot" title="{{ u.display_name }}"><span>{{ u.display_name }}</span>
-        <div class="small {% if si.per_ra[u.id].count != quota %}bad-text{% endif %}">{{ si.per_ra[u.id].count }}/{{ quota }}</div></th>{% endfor %}
+        <div class="small {% if si.per_ra[u.id].count != quota %}bad-text{% endif %}" title="weeks assigned">{{ si.per_ra[u.id].count }}/{{ quota }}</div>
+        {% if si.per_ra[u.id].flag %}<div class="flag-pill" title="Preferred + Available weeks picked vs minimum">{{ si.per_ra[u.id].flag }}</div>
+        {% else %}<div class="small muted" title="Preferred + Available weeks picked">✓{{ si.per_ra[u.id].picks }}</div>{% endif %}</th>{% endfor %}
       <th>Status</th></tr></thead>
     <tbody>
     {% for w in sem_weeks %}{% set wi = week_info[w.id] %}
@@ -95,9 +98,24 @@
     {% endfor %}
     </tbody>
   </table>
+  <div class="exceptions">
+    <b class="small">Exceptions (allow an RA to pick fewer weeks this semester):</b>
+    {% for u, n in si.exceptions %}<span class="tag">{{ u.display_name }}: min {{ n }} <button name="action" value="unexcept:{{ u.id }}:{{ sem }}" class="small-btn secondary" formnovalidate>×</button></span>{% endfor %}
+    <span class="exc-form">
+      <select name="exc_user" form="exc{{ loop.index }}">{% for u in staff %}<option value="{{ u.id }}">{{ u.display_name }}</option>{% endfor %}</select>
+      <input type="number" class="num" name="exc_min" form="exc{{ loop.index }}" value="2" min="0" max="30">
+      <button form="exc{{ loop.index }}" class="small-btn">Allow</button>
+    </span>
+  </div>
   <p class="small"><span class="legend cell-preferred"></span> Preferred <span class="legend cell-available"></span> Available <span class="legend cell-unavailable"></span> Can't do <span class="legend cell-none"></span> No answer · a tick = on duty</p>
 </div>
 {% endfor %}
 {% if has_weeks %}<button name="action" value="save">Save changes</button>{% endif %}
 </form>
+{% for sem, sem_weeks in semesters.items() %}
+<form id="exc{{ loop.index }}" method="post">
+  <input type="hidden" name="_csrf" value="{{ csrf }}"><input type="hidden" name="action" value="exception">
+  <input type="hidden" name="exc_semester" value="{{ sem }}">
+</form>
+{% endfor %}
 {% endblock %}

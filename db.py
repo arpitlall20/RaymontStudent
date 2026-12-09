@@ -134,6 +134,12 @@ CREATE TABLE IF NOT EXISTS duty_prefs (
     updated_at TEXT,
     PRIMARY KEY (user_id, week_id)
 );
+CREATE TABLE IF NOT EXISTS duty_exceptions (
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    semester TEXT NOT NULL,
+    min_picks INTEGER NOT NULL,
+    PRIMARY KEY (user_id, semester)
+);
 CREATE TABLE IF NOT EXISTS duty_assignments (
     week_id INTEGER NOT NULL REFERENCES duty_weeks(id) ON DELETE CASCADE,
     user_id INTEGER NOT NULL REFERENCES users(id),
