@@ -1,2 +1,5 @@
 flask>=3.0
-anthropic>=2.18   # optional: only needed for the Claude allocation mode
+gunicorn>=23.0          # web server used when hosted
+psycopg[binary]>=3.2    # PostgreSQL driver for the shared online database
+tzdata                  # time zone data (Australia/Brisbane)
+anthropic>=2.18         # optional: only needed for the Claude allocation mode

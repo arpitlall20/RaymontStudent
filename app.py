@@ -13,6 +13,7 @@ from functools import wraps
 
 from flask import (Flask, Response, abort, flash, g, redirect, render_template,
                    request, session, url_for)
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
@@ -31,15 +32,48 @@ def _secret_key():
         return f.read().strip()
 
 
+HOSTED = bool(os.environ.get("RENDER") or os.environ.get("HOSTED"))
+
 app.config.update(
     SECRET_KEY=os.environ.get("RAYMONT_SECRET") or _secret_key(),
     SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=HOSTED,
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
     MAX_CONTENT_LENGTH=5 * 1024 * 1024,
 )
+if HOSTED:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 app.teardown_appcontext(db.close_db)
 db.init_db()
+
+
+def _bootstrap_admin():
+    """On a hosted install the first admin comes from ADMIN_USERNAME / ADMIN_PASSWORD
+    environment variables, so nobody on the internet can claim the setup page."""
+    username = os.environ.get("ADMIN_USERNAME", "").strip().lower()
+    password = os.environ.get("ADMIN_PASSWORD", "")
+    if not username or not password:
+        return
+    conn = db.connect()
+    if conn.execute("SELECT 1 FROM users WHERE role='admin'").fetchone() is None:
+        conn.execute("INSERT INTO users (username, display_name, password_hash, role) VALUES (?,?,?, 'admin')",
+                     (username, username, generate_password_hash(password)))
+        conn.commit()
+    conn.close()
+
+
+_bootstrap_admin()
+
+# simple brute-force protection: 8 failed logins per username per 15 minutes
+_failed_logins = {}
+
+
+def _too_many_attempts(username):
+    cutoff = datetime.now().timestamp() - 15 * 60
+    attempts = [t for t in _failed_logins.get(username, []) if t > cutoff]
+    _failed_logins[username] = attempts
+    return len(attempts) >= 8
 
 NOTE_CATEGORIES = ["General", "Wellbeing", "Academic", "Conduct", "Health", "Roommate / unit conflict",
                    "Maintenance", "Positive", "Family / contact", "Other"]
@@ -81,6 +115,8 @@ STUDENT_FIELDS = ["student_code", "name", "email", "phone", "gender", "year_leve
 @app.before_request
 def load_user():
     g.user = None
+    if request.endpoint in ("static", "healthz"):
+        return
     uid = session.get("uid")
     if uid:
         g.user = db.get_db().execute("SELECT * FROM users WHERE id=? AND active=1", (uid,)).fetchone()
@@ -117,6 +153,9 @@ def has_admin():
 def setup():
     if has_admin():
         return redirect(url_for("login"))
+    if db.IS_POSTGRES or HOSTED:
+        return render_template("error.html", message="No admin account yet. Set the ADMIN_USERNAME and ADMIN_PASSWORD "
+                               "environment variables on your host and restart the app (see DEPLOY.md).")
     if request.method == "POST":
         u = request.form["username"].strip().lower()
         p = request.form["password"]
@@ -137,16 +176,26 @@ def login():
     if not has_admin():
         return redirect(url_for("setup"))
     if request.method == "POST":
-        row = db.get_db().execute("SELECT * FROM users WHERE username=? AND active=1",
-                                  (request.form["username"].strip().lower(),)).fetchone()
+        uname = request.form["username"].strip().lower()
+        if _too_many_attempts(uname):
+            flash("Too many failed attempts. Wait 15 minutes and try again.", "error")
+            return render_template("login.html"), 429
+        row = db.get_db().execute("SELECT * FROM users WHERE username=? AND active=1", (uname,)).fetchone()
         if row and check_password_hash(row["password_hash"], request.form["password"]):
+            _failed_logins.pop(uname, None)
             session.clear()
             session.permanent = True
             session["uid"] = row["id"]
             nxt = request.args.get("next")
             return redirect(nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") else url_for("home"))
+        _failed_logins.setdefault(uname, []).append(datetime.now().timestamp())
         flash("Wrong username or password.", "error")
     return render_template("login.html")
+
+
+@app.route("/healthz")
+def healthz():
+    return "ok"
 
 
 @app.route("/logout")
@@ -326,8 +375,8 @@ def admin_students():
                           [r[f] for f in STUDENT_FIELDS] + [r["extra_json"], existing["id"]])
                 updated += 1
             else:
-                d.execute(f"INSERT INTO students ({', '.join(STUDENT_FIELDS)}, extra_json) VALUES ({', '.join('?' * (len(STUDENT_FIELDS) + 1))})",
-                          [r[f] for f in STUDENT_FIELDS] + [r["extra_json"]])
+                d.execute(f"INSERT INTO students ({', '.join(STUDENT_FIELDS)}, extra_json, created_at) VALUES ({', '.join('?' * (len(STUDENT_FIELDS) + 2))})",
+                          [r[f] for f in STUDENT_FIELDS] + [r["extra_json"], db.now_local()])
                 added += 1
         d.commit()
         used = ", ".join(f"{h} → {v}" for h, v in mapping.items())
@@ -360,7 +409,8 @@ def admin_student_edit(sid=None):
             if s:
                 d.execute(f"UPDATE students SET {', '.join(f + '=?' for f in STUDENT_FIELDS)} WHERE id=?", vals + [sid])
             else:
-                d.execute(f"INSERT INTO students ({', '.join(STUDENT_FIELDS)}) VALUES ({', '.join('?' * len(STUDENT_FIELDS))})", vals)
+                d.execute(f"INSERT INTO students ({', '.join(STUDENT_FIELDS)}, created_at) VALUES ({', '.join('?' * (len(STUDENT_FIELDS) + 1))})",
+                          vals + [db.now_local()])
             d.commit()
             flash("Student saved.", "ok")
             return redirect(url_for("admin_students"))
@@ -406,8 +456,8 @@ def admin_allocate():
 
         d.execute("DELETE FROM allocations")
         for sid, r in result.items():
-            d.execute("INSERT INTO allocations (student_id, unit_id, room_number, locked, method, reason) VALUES (?,?,?,?,?,?)",
-                      (sid, r["unit_id"], r["room_number"], 1 if sid in locked else 0, method, r["reason"]))
+            d.execute("INSERT INTO allocations (student_id, unit_id, room_number, locked, method, reason, updated_at) VALUES (?,?,?,?,?,?,?)",
+                      (sid, r["unit_id"], r["room_number"], 1 if sid in locked else 0, method, r["reason"], db.now_local()))
         d.commit()
         msg = f"Allocated {len(result)} students using the {'Claude' if method == 'claude' else 'built-in'} method."
         if fixed:
@@ -447,13 +497,14 @@ def admin_results():
             if (uid, room, locked) != (s["unit_id"], s["room_number"], s["locked"] or 0):
                 changes += 1
                 reason = s["reason"] if uid == s["unit_id"] else "Moved manually by admin"
+                moved = (uid, room) != (s["unit_id"], s["room_number"])
+                method = "manual" if moved else (s["method"] or "")
                 d.execute("""INSERT INTO allocations (student_id, unit_id, room_number, locked, method, reason, updated_at)
-                             VALUES (?,?,?,?, 'manual', ?, datetime('now','localtime'))
+                             VALUES (?,?,?,?,?,?,?)
                              ON CONFLICT(student_id) DO UPDATE SET unit_id=excluded.unit_id,
-                             room_number=excluded.room_number, locked=excluded.locked,
-                             method=CASE WHEN allocations.unit_id IS excluded.unit_id AND allocations.room_number IS excluded.room_number THEN allocations.method ELSE 'manual' END,
+                             room_number=excluded.room_number, locked=excluded.locked, method=excluded.method,
                              reason=excluded.reason, updated_at=excluded.updated_at""",
-                          (sid, uid, room, locked, reason))
+                          (sid, uid, room, locked, method, reason, db.now_local()))
         # capacity check
         for u in units:
             rows = d.execute("SELECT room_number, COUNT(*) c FROM allocations a JOIN students s ON s.id=a.student_id "
@@ -492,7 +543,7 @@ def admin_export():
                     s["gender"], s["year_level"], s["course"], s["faculty"], s["hobbies"], s["personality"],
                     s["sleep_schedule"], s["cleanliness"], "yes" if s["locked"] else "", s["method"] or "", s["reason"] or ""])
     return Response(out.getvalue(), mimetype="text/csv",
-                    headers={"Content-Disposition": f"attachment; filename=room_allocation_{date.today()}.csv"})
+                    headers={"Content-Disposition": f"attachment; filename=room_allocation_{db.today_local()}.csv"})
 
 
 @app.route("/admin/ras", methods=["GET", "POST"])
@@ -611,7 +662,7 @@ def ra_unit():
     ras = d.execute("SELECT display_name FROM users WHERE role='ra' AND active=1 AND unit_id=?", (uid,)).fetchall()
     return render_template("ra_unit.html", unit=unit, rooms=rooms, no_room=no_room, students=students,
                            note_counts=note_counts, open_followups=open_followups, last_round=last_round,
-                           units=units_list(), ras=ras, today=date.today().isoformat())
+                           units=units_list(), ras=ras, today=db.today_local().isoformat())
 
 
 @app.route("/ra/student/<int:sid>", methods=["GET", "POST"])
@@ -627,10 +678,10 @@ def ra_student(sid):
             cat = request.form.get("category") if request.form.get("category") in NOTE_CATEGORIES else "General"
             sev = request.form.get("severity") if request.form.get("severity") in SEVERITIES else "Info"
             if text:
-                d.execute("INSERT INTO student_notes (student_id, unit_id, author_id, author_name, category, severity, note, follow_up) "
-                          "VALUES (?,?,?,?,?,?,?,?)",
+                d.execute("INSERT INTO student_notes (student_id, unit_id, author_id, author_name, category, severity, note, follow_up, created_at) "
+                          "VALUES (?,?,?,?,?,?,?,?,?)",
                           (sid, s["unit_id"], g.user["id"], g.user["display_name"], cat, sev, text,
-                           1 if request.form.get("follow_up") else 0))
+                           1 if request.form.get("follow_up") else 0, db.now_local()))
                 d.commit()
                 flash("Note saved.", "ok")
         elif action == "resolve":
@@ -655,11 +706,12 @@ def ra_notes():
     q = request.args.get("q", "").strip()
     cat = request.args.get("category", "")
     sql = ("SELECT n.*, s.name AS student_name, s.id AS sid FROM student_notes n JOIN students s ON s.id=n.student_id "
-           "LEFT JOIN allocations a ON a.student_id=s.id WHERE (a.unit_id=? OR (n.unit_id=? AND ?='admin'))")
-    params = [uid, uid, g.user["role"]]
+           "LEFT JOIN allocations a ON a.student_id=s.id WHERE (a.unit_id=?"
+           + (" OR n.unit_id=?)" if g.user["role"] == "admin" else ")"))
+    params = [uid, uid] if g.user["role"] == "admin" else [uid]
     if q:
-        sql += " AND (n.note LIKE ? OR s.name LIKE ?)"
-        params += [f"%{q}%", f"%{q}%"]
+        sql += " AND (LOWER(n.note) LIKE ? OR LOWER(s.name) LIKE ?)"
+        params += [f"%{q.lower()}%", f"%{q.lower()}%"]
     if cat:
         sql += " AND n.category=?"
         params.append(cat)
@@ -678,21 +730,21 @@ def ra_rounds():
     if not unit:
         abort(404)
     if request.method == "POST":
-        rd = request.form.get("round_date") or date.today().isoformat()
+        rd = request.form.get("round_date") or db.today_local().isoformat()
         status = request.form.get("status") if request.form.get("status") in ROUND_STATUSES else "All clear"
         d.execute("INSERT INTO rounds (unit_id, author_id, author_name, round_date, start_time, end_time, areas_checked, "
-                  "status, observations, actions_taken) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                  "status, observations, actions_taken, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                   (uid, g.user["id"], g.user["display_name"], rd, request.form.get("start_time"),
                    request.form.get("end_time"), "; ".join(request.form.getlist("areas")), status,
-                   request.form.get("observations", "").strip(), request.form.get("actions_taken", "").strip()))
+                   request.form.get("observations", "").strip(), request.form.get("actions_taken", "").strip(), db.now_local()))
         d.commit()
         flash("Round logged.", "ok")
         return redirect(url_for("ra_rounds", unit=uid if g.user["role"] == "admin" else None))
-    start = request.args.get("from") or (date.today() - timedelta(days=30)).isoformat()
-    end = request.args.get("to") or date.today().isoformat()
+    start = request.args.get("from") or (db.today_local() - timedelta(days=30)).isoformat()
+    end = request.args.get("to") or db.today_local().isoformat()
     rounds = d.execute("SELECT * FROM rounds WHERE unit_id=? AND round_date BETWEEN ? AND ? "
                        "ORDER BY round_date DESC, start_time DESC", (uid, start, end)).fetchall()
-    now = datetime.now()
+    now = datetime.now(db.TZ)
     return render_template("ra_rounds.html", unit=unit, rounds=rounds, start=start, end=end,
                            statuses=ROUND_STATUSES, areas=ROUND_AREAS, units=units_list(),
                            today=now.date().isoformat(), now=now.strftime("%H:%M"))
@@ -711,7 +763,7 @@ def ra_rounds_export():
         w.writerow([r["unit_name"], r["round_date"], r["start_time"], r["end_time"], r["author_name"], r["status"],
                     r["areas_checked"], r["observations"], r["actions_taken"], r["created_at"]])
     return Response(out.getvalue(), mimetype="text/csv",
-                    headers={"Content-Disposition": f"attachment; filename=rounds_unit{uid}_{date.today()}.csv"})
+                    headers={"Content-Disposition": f"attachment; filename=rounds_unit{uid}_{db.today_local()}.csv"})
 
 
 @app.errorhandler(403)

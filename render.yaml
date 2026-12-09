@@ -1,0 +1,23 @@
+# One-click deploy on Render (https://render.com). See DEPLOY.md.
+services:
+  - type: web
+    name: raymont-rooms
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 300 --bind 0.0.0.0:$PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL        # paste your Neon connection string
+        sync: false
+      - key: ADMIN_USERNAME      # the first admin login
+        sync: false
+      - key: ADMIN_PASSWORD      # at least 8 characters; change it after first sign-in
+        sync: false
+      - key: RAYMONT_SECRET      # random key that protects sign-in sessions
+        generateValue: true
+      - key: APP_TIMEZONE
+        value: Australia/Brisbane
+      - key: PYTHON_VERSION
+        value: 3.12.8

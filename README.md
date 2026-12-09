@@ -1,21 +1,28 @@
 # Raymont Rooms & RA Portal
 
-A small web app for allocating students to the 14 units at Raymont and giving each RA a portal for their unit: the students in it, a running notes history per student, and a nightly rounds log.
+A web app for allocating students to the 14 units at Raymont and giving each RA a portal for their unit: the students in it, a running notes history per student, and a nightly rounds log.
 
-Everything runs on your own computer. Data is kept in `data/raymont.db` (a single SQLite file). Nothing is sent anywhere unless you switch on the optional Claude allocation mode.
+## Put it online (recommended)
 
-## Run it
+Follow **[DEPLOY.md](DEPLOY.md)**. It takes about 15 minutes in a web browser, with no coding: a free Neon database (Sydney) plus a free Render web app. Admins and RAs then use one web address from anywhere and share the same data.
+
+## Run it on one computer (for trying it out)
 
 You need Python 3.10 or newer.
 
 - **Mac / Linux:** `./run.sh`
 - **Windows:** double-click `run.bat`
 
-Then open http://localhost:5000. The first visit asks you to create the admin account.
+Then open http://localhost:5000. The first visit asks you to create the admin account. Without a `DATABASE_URL`, data is kept in a local file, `data/raymont.db`.
 
-Manual alternative: `pip install -r requirements.txt` then `python app.py`.
+### Configuration (environment variables)
 
-To let RAs use it from their own phones/laptops on the same network, start it with `HOST=0.0.0.0 ./run.sh` and share `http://<your-computer's-IP>:5000`. For real use across the college, host it on a small server (any machine that can run Python) and put it behind HTTPS.
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string. When set, all data is stored there (shared). |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Creates the first admin on a hosted install (the setup page is disabled online). |
+| `RAYMONT_SECRET` | Secret key for sign-in sessions. Set it to a long random value when hosted. |
+| `APP_TIMEZONE` | Time zone used for note and round timestamps. Default `Australia/Brisbane`. |
 
 ## Admin workflow
 
@@ -80,7 +87,7 @@ Admins can open any unit's portal (unit picker at the top) and see the latest no
 ## Privacy and security notes
 
 - Passwords are hashed. Sessions expire after 12 hours. Forms are protected against cross-site request forgery.
-- The database file holds sensitive information about students. Keep the computer secure, back up `data/raymont.db`, and don't commit the `data/` folder to a public repo.
+- The database holds sensitive information about students. Never commit a database file or connection string to the repo. See the privacy checklist in [DEPLOY.md](DEPLOY.md).
 - Before using real student data, check it fits the college's and university's privacy rules on who can see welfare notes.
 
 ## Files
@@ -89,7 +96,9 @@ Admins can open any unit's portal (unit picker at the top) and see the latest no
 app.py              web app (routes for admin + RA portal)
 allocator.py        compatibility scoring and optimisation
 claude_alloc.py     optional Claude mode (anonymise, call API, validate)
-db.py               SQLite schema
+db.py               database layer (PostgreSQL via DATABASE_URL, or local SQLite)
+render.yaml         one-click Render deployment
+DEPLOY.md           step-by-step hosting guide
 templates/, static/ pages and styling
 sample_students.csv 110 fictional students to try it with
 ```
