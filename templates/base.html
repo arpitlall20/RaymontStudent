@@ -3,12 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Raymont Rooms{% endblock %}</title>
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<title>{% block title %}Raymont Residential College | Rooms &amp; RA Portal{% endblock %}</title>
+<meta name="theme-color" content="#002957">
+<link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='raymont-shield.svg') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='raymont-1') }}">
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="{{ url_for('home') }}">Raymont <span>Rooms &amp; RA Portal</span></a>
+  <a class="brand" href="{{ url_for('home') }}"><img src="{{ url_for('static', filename='raymont-logo-white.svg') }}" alt="Raymont Residential College" width="176" height="44"><span>Rooms &amp; RA Portal</span></a>
   {% if user %}
   <nav>
     {% if is_admin %}
@@ -34,11 +36,23 @@
   {% endif %}
 </header>
 <main>
+  {% if greeting %}
+  <section class="greeting" aria-label="Welcome">
+    <img src="{{ url_for('static', filename='raymont-shield.svg') }}" alt="" width="41" height="54">
+    <div>
+      <h2>{{ greeting.title }}</h2>
+      <p>{{ greeting.welcome }}{% for l in greeting.lines %} {{ l }}{% endfor %}</p>
+    </div>
+  </section>
+  {% endif %}
   {% with msgs = get_flashed_messages(with_categories=true) %}
     {% for cat, m in msgs %}<div class="flash {{ cat }}">{{ m }}</div>{% endfor %}
   {% endwith %}
   {% block content %}{% endblock %}
 </main>
-<footer>Private: student information is only visible to signed-in staff.</footer>
+<footer>
+  <p><b>Raymont Residential College</b> · 47 Cadell Street, Auchenflower QLD 4066 · <a href="tel:+61733779903">07 3377 9903</a> · <a href="mailto:stay@raymont.com.au">stay@raymont.com.au</a> · <a href="https://raymont.com.au" target="_blank" rel="noopener">raymont.com.au</a></p>
+  <p>Private: student information is only visible to signed-in staff.</p>
+</footer>
 </body>
 </html>
