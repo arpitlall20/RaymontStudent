@@ -117,6 +117,7 @@ Admins/SRAs open **New students** and press **Start an interview**:
 ## Privacy and security notes
 
 - Passwords are hashed. Sessions expire after 12 hours. Forms are protected against cross-site request forgery.
+- Browsers are told not to keep copies of pages, so the Back button can't reopen them after signing out.
 - The database holds sensitive information about students. Never commit a database file or connection string to the repo. See the privacy checklist in [DEPLOY.md](DEPLOY.md).
 - Before using real student data, check it fits the college's and university's privacy rules on who can see welfare notes.
 
