@@ -14,8 +14,65 @@
   let localLang = null;    // language available on this device
   let needsDownload = false, busy = false;
   let dirty = false, submitting = false;
+  let micStream = null, micContext = null, micTimer = null, micName = '';
+  let heardSound = false, soundAt = 0, textAt = 0, gotText = false, networkFails = 0, lastEvent = 'none';
 
-  function say(text, bad) { status.textContent = text; status.className = 'small' + (bad ? ' bad-text' : ''); }
+  function say(text, bad) { status.textContent = text; status.className = bad ? 'flash error' : 'small'; }
+
+  // One line that says what went wrong, readable in a screenshot.
+  function details() {
+    const ua = navigator.userAgent;
+    const m = ua.match(/(Edg|OPR|SamsungBrowser|Firefox|CriOS|Chrome)\/(\d+)/g) || [];
+    const name = (m.find(x => !x.startsWith('Chrome')) || m[0] || 'Safari').replace('Edg/', 'Edge ').replace('OPR/', 'Opera ').replace('/', ' ');
+    return ` [${navigator.brave ? 'Brave' : name}; microphone: ${micName || 'unknown'}; sound heard: ${micTimer ? (heardSound ? 'yes' : 'no') : 'not checked'}; speech service: ${lastEvent}]`;
+  }
+
+  // ---- microphone level, so a silent microphone looks different from a silent speech service.
+  // Phones and Safari let only one thing use the microphone, so it is skipped there.
+  const CAN_METER = !/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) && /Chrome\//.test(navigator.userAgent)
+    && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+
+  async function openMeter() {
+    say('Waiting for the microphone. If the browser asks, choose Allow.');
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (!wanted) { stream.getTracks().forEach(t => t.stop()); return; }
+    micStream = stream;
+    micName = stream.getAudioTracks()[0].label;
+    micContext = new AudioContext();
+    const analyser = micContext.createAnalyser();
+    micContext.createMediaStreamSource(stream).connect(analyser);
+    const data = new Float32Array(analyser.fftSize);
+    $('level').hidden = false;
+    micTimer = setInterval(() => {
+      analyser.getFloatTimeDomainData(data);
+      const loud = Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length);
+      $('level').value = Math.min(1, loud * 8);
+      if (loud > 0.01) { heardSound = true; soundAt = Date.now(); }
+    }, 100);
+  }
+
+  function closeMeter() {
+    clearInterval(micTimer); micTimer = null; $('level').hidden = true;
+    if (micStream) micStream.getTracks().forEach(t => t.stop());
+    if (micContext) micContext.close();
+    micStream = micContext = null;
+  }
+
+  // Some browsers accept the request and then never answer. Say so instead of "Listening".
+  function checkProgress() {
+    if (!wanted || Date.now() - textAt < 12000) return;
+    if (micTimer && !heardSound) {
+      say(`No sound is coming from the microphone (${micName}). Check it isn't muted, or pick another one in the browser's microphone settings.` + details(), true);
+    } else if (!gotText) {
+      say((micTimer ? "The microphone is working, but this browser isn't sending any text back. " : 'No text has come back yet. ')
+        + 'Open this page in Google Chrome and try again.' + details(), true);
+    } else if (micTimer && soundAt > textAt + 12000 && Date.now() - textAt > 30000) {
+      say('No new text for a while, although the microphone hears sound. Press Stop, then Continue recording.' + details(), true);
+    }
+  }
+  const listening = () => mode() === 'local' ? 'Listening on this device. Keep this page open.' : "Listening through the browser's online service. Keep this page open.";
+  // Edge's speech service has had long outages that Chrome's hasn't, so say so before an interview starts.
+  if (/Edg\//.test(navigator.userAgent)) $('edge-note').hidden = false;
   const mode = () => (form.querySelector('input[name=mode]:checked') || {}).value;
 
   function refresh() {
@@ -74,7 +131,10 @@
     r.continuous = !ANDROID;
     r.interimResults = true;
     startedAt = Date.now();
+    r.onstart = () => { lastEvent = 'started'; };
     r.onresult = ev => {
+      if (!gotText || status.className !== 'small') say(listening());
+      gotText = true; textAt = Date.now(); networkFails = 0; lastEvent = 'text received';
       pending = '';
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
         const text = ev.results[i][0].transcript;
@@ -85,14 +145,16 @@
       quickEnds = 0;
     };
     r.onerror = ev => {
+      if (ev.error !== 'aborted' || !gotText) lastEvent = ev.error;
+      if (ev.error === 'network' && ++networkFails < 4) return;  // may be a blip; onend tries again
       const fatal = {
         'not-allowed': 'The microphone is blocked. Allow it from the icon beside the web address, then press the button again.',
         'service-not-allowed': 'This browser refused to turn speech into text. Try Chrome, Edge or Safari.',
         'audio-capture': 'No microphone was found. Plug one in or check it is switched on.',
         'language-not-supported': "This browser can't recognise English in the chosen way. Try the other option above.",
-        'network': "The browser's speech service can't be reached. Check the internet connection, then press the button again.",
+        'network': "This browser can't reach its speech service. If your internet is working, open this page in Google Chrome and try again.",
       }[ev.error];
-      if (fatal) stop(fatal, true);
+      if (fatal) stop(fatal + details(), true);
     };
     r.onend = () => {
       append(pending); pending = ''; $('interim').textContent = '';  // don't lose half-finished words
@@ -100,8 +162,8 @@
       if (!wanted) return;
       // Browsers stop listening after a pause, so carry on until the interviewer presses Stop.
       quickEnds = Date.now() - startedAt < 1000 ? quickEnds + 1 : 0;
-      if (quickEnds > 8) { stop('Recording keeps stopping. Close other apps using the microphone, then press the button again.', true); return; }
-      setTimeout(() => { if (wanted && !engine) listen(); }, quickEnds ? 400 : 50);
+      if (quickEnds > 8) { stop('Recording keeps stopping. Close other apps using the microphone, then press the button again.' + details(), true); return; }
+      setTimeout(() => { if (wanted && !engine) listen(); }, networkFails ? 1500 : quickEnds ? 400 : 50);
     };
     try { r.start(); } catch (e) { stop("Recording couldn't start. Reload the page and try again.", true); }
   }
@@ -115,16 +177,29 @@
       if (!ok) { refresh(); say("The download didn't work. Try again, or choose the online service if the student is happy with that.", true); return; }
       needsDownload = false;
     }
-    wanted = true; quickEnds = 0; refresh();
-    say(mode() === 'local' ? 'Listening on this device. Keep this page open.' : "Listening through the browser's online service. Keep this page open.");
+    wanted = true; quickEnds = networkFails = 0; heardSound = gotText = false; lastEvent = 'no answer'; micName = ''; refresh();
+    if (CAN_METER) {
+      try { await openMeter(); } catch (e) {
+        lastEvent = e.name;
+        const why = {
+          NotAllowedError: 'The microphone is blocked. Allow it from the icon beside the web address (and in Windows or Mac privacy settings), then press the button again.',
+          NotFoundError: 'No microphone was found. Plug one in or check it is switched on.',
+          NotReadableError: 'Another app is using the microphone. Close Zoom, Teams or similar, then press the button again.',
+        }[e.name];
+        if (why) { stop(why + details(), true); return; }
+      }
+      if (!wanted) return;  // Stop was pressed while the browser was asking
+    }
+    textAt = Date.now();
+    say(listening());
     $('clock').hidden = false;
-    timer = setInterval(() => { seconds++; $('clock').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'); }, 1000);
+    timer = setInterval(() => { seconds++; checkProgress(); $('clock').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'); }, 1000);
     keepAwake();
     listen();
   }
 
   function stop(message, bad) {
-    wanted = false; clearInterval(timer);
+    wanted = false; clearInterval(timer); closeMeter();
     if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
     if (engine) engine.stop();
     say(message || 'Stopped. Press "Fill in from the conversation" next.', bad);

@@ -108,7 +108,7 @@ Admins/SRAs open **New students** and press **Start an interview**:
 2. **Check the details**: **Fill in from the conversation** suggests the student's details, shown in yellow. It never changes boxes that are already filled in.
 3. **Save** to the new students list, or save and add the student to **Students** for room allotment. If a matching student is already there, you choose whether to update them.
 
-- **Browser:** needs Chrome, Edge or Safari with a microphone. In other browsers you can type the notes.
+- **Browser:** needs Chrome, Edge or Safari with a microphone. In other browsers you can type the notes. A level bar shows the microphone is picking up sound. If no text arrives, the page says why (silent or blocked microphone, or a speech service that doesn't answer).
 - **Where the audio goes:** the app never receives or stores audio. The browser turns it into text, either on the device (when the browser supports it) or through the browser maker's online service. The page says which, and never switches to the online one by itself.
 - **Filling in details:** with an Anthropic API key in **Settings**, Claude reads the text and also writes short interview notes. Unlike the allocation mode, the text is sent with the student's name in it. Without a key, a basic version inside the app picks up clear phrases such as "my name is" or "I'm studying".
 - **Who can see it:** interviews are visible to Admins and SRAs only. Adding a student to room allotment copies the details, which their RA can see, but not the interview notes or the conversation text.
