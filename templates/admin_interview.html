@@ -17,9 +17,11 @@
       <label class="check"><input type="radio" name="mode" value="local" disabled> On this device <span id="local-note" class="muted"></span></label><br>
       <label class="check"><input type="radio" name="mode" value="online"> Browser's online service <span class="muted">(audio goes to the browser's maker, such as Google, Microsoft or Apple)</span></label>
     </fieldset>
+    <p id="edge-note" class="small muted" hidden>You're using Microsoft Edge, where turning speech into text can be unreliable. Google Chrome works best for interviews.</p>
     <div class="rec-bar">
       <button type="button" id="rec" class="big-btn" disabled>Start recording</button>
       <span id="clock" class="rec-clock" hidden>0:00</span>
+      <meter id="level" min="0" max="1" value="0" aria-label="Microphone level" title="Microphone level" hidden></meter>
     </div>
     <p id="rec-status" class="small" role="status"></p>
     <label>What was said
