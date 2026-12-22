@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Tracking</h1>
+<p class="muted">Who signed in, what they opened and what they changed. Only Admins can see this page, and nobody can edit it.</p>
+
+<div class="stats">
+  <a class="stat" href="{{ url_for('admin_tracking', **{'from': summary.today, 'to': summary.today}) }}"><b>{{ summary.people_today }}</b><span>people active today</span></a>
+  {% for k, label in [('failed', 'failed sign-ins'), ('denied', 'blocked pages'), ('download', 'downloads')] %}
+  <a class="stat {% if k != 'download' and summary[k] %}bad{% endif %}" href="{{ url_for('admin_tracking', kind=k, **{'from': summary.week, 'to': summary.today}) }}"><b>{{ summary[k] }}</b><span>{{ label }}, last 7 days</span></a>
+  {% endfor %}
+</div>
+
+<form method="get" class="card filters">
+  <label>Person <select name="person"><option value="">Everyone</option>
+    {% for u in staff %}<option value="{{ u.id }}" {% if person == u.id|string %}selected{% endif %}>{{ u.display_name }} ({{ u.username }})</option>{% endfor %}
+    <option value="none" {% if person == 'none' %}selected{% endif %}>Not a known account</option></select></label>
+  <label>What happened <select name="kind"><option value="">Everything</option>
+    {% for k, label in kinds.items() %}<option value="{{ k }}" {% if k == kind %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  <label>From <input type="date" name="from" value="{{ start }}"></label>
+  <label>To <input type="date" name="to" value="{{ end }}"></label>
+  <button>Show</button>
+  <a class="btn" href="{{ url_for('admin_tracking_export', person=person, kind=kind, **{'from': start, 'to': end}) }}">Export CSV</a>
+</form>
+
+<div class="card scroll">
+<table>
+<thead><tr><th>When</th><th>Who</th><th>What happened</th><th>Details</th><th>Device</th><th>IP address</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr>
+  <td class="small nowrap">{{ r.at }}</td>
+  <td>{{ who(r) }}{% if r.user_id %} <span class="muted small">{{ role_names.get(r.role, r.role) }}</span>{% endif %}</td>
+  <td><span class="tag {{ {'failed': 'sev-high', 'denied': 'sev-high', 'reset': 'warnt', 'change': 'warnt', 'download': 'sev-low', 'signin': 'ok'}.get(r.kind, '') }}">{{ kinds.get(r.kind, r.kind) }}</span></td>
+  <td>{{ r.what }}{% if r.student_name %}: <a href="{{ url_for('ra_student', sid=r.student_id) }}">{{ r.student_name }}</a>{% endif %}</td>
+  <td class="small">{{ r.device }}</td>
+  <td class="small">{{ r.ip }}</td>
+</tr>
+{% else %}<tr><td colspan="6" class="muted">Nothing recorded for this choice.</td></tr>{% endfor %}
+</tbody></table>
+{% if page > 1 or more %}
+<p class="row-between">
+  <span>{% if page > 1 %}<a class="btn" href="{{ url_for('admin_tracking', person=person, kind=kind, page=page - 1, **{'from': start, 'to': end}) }}">Newer</a>{% endif %}</span>
+  <span class="muted small">Page {{ page }}</span>
+  <span>{% if more %}<a class="btn" href="{{ url_for('admin_tracking', person=person, kind=kind, page=page + 1, **{'from': start, 'to': end}) }}">Older</a>{% endif %}</span>
+</p>
+{% endif %}
+</div>
+
+<div class="card small"><h3>Reading this page</h3>
+<ul>
+  <li><b>Failed sign-ins</b> name the account someone tried to get into, not who was trying. A few in a row is usually a forgotten password.</li>
+  <li><b>Blocked pages</b> are pages a signed-in person has no access to, such as another unit's student.</li>
+  <li><b>IP address:</b> everyone on the college Wi-Fi may show the same one, so it can't prove who it was.</li>
+  <li>Passwords and the text of notes and interviews are never kept here. Entries are deleted after {{ keep_days }} days.</li>
+</ul></div>
+{% endblock %}

@@ -17,6 +17,7 @@ from flask import (Flask, Response, abort, flash, g, redirect, render_template,
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import activity
 import db
 from allocator import Allocator, unit_stats
 import interview
@@ -38,6 +39,7 @@ def _secret_key():
 HOSTED = bool(os.environ.get("RENDER") or os.environ.get("HOSTED"))
 
 app.config.update(
+    HOSTED=HOSTED,
     SECRET_KEY=os.environ.get("RAYMONT_SECRET") or _secret_key(),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SECURE=HOSTED,
@@ -75,6 +77,8 @@ def _bootstrap_admin():
         else:
             conn.execute("INSERT INTO users (username, display_name, password_hash, role, must_change_password) "
                          "VALUES (?,?,?, 'admin', 1)", (username, username, generate_password_hash(password)))
+        conn.execute("INSERT INTO activity_log (at, user_name, kind, what) VALUES (?, NULL, 'change', ?)",
+                     (db.now_local(), f"Admin account {username} recovered from the hosting settings"))
         conn.commit()
         print(f"[recovery] Admin '{username}' reset. Remove RESET_ADMIN_PASSWORD from the environment now.")
     elif conn.execute("SELECT 1 FROM users WHERE role IN ('admin','sra')").fetchone() is None:
@@ -180,6 +184,9 @@ def load_user():
         return redirect(url_for("account"))
 
 
+app.after_request(activity.save)
+
+
 @app.after_request
 def keep_out_of_browser_history(response):
     """Pages hold private student details, so browsers must not keep a copy. Otherwise
@@ -230,6 +237,7 @@ def inject():
 
 
 def login_required(role=None):
+    """role "admin" lets Admins and SRAs in; "admin_only" is for Admins alone."""
     def deco(fn):
         @wraps(fn)
         def wrapper(*a, **kw):
@@ -237,7 +245,7 @@ def login_required(role=None):
                 return redirect(url_for("login", next=request.path))
             if role == "admin" and not is_full_access(g.user):
                 abort(403)
-            elif role and role != "admin" and g.user["role"] != role:
+            if role == "admin_only" and g.user["role"] != "admin":
                 abort(403)
             return fn(*a, **kw)
         return wrapper
@@ -276,10 +284,14 @@ def login():
         return redirect(url_for("setup"))
     if request.method == "POST":
         uname = request.form["username"].strip().lower()
+        # what the log may say about this attempt: a real account's name, never unrecognised text
+        known = db.get_db().execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
+        account_ = f"account {uname}" if known else "a username that doesn't exist"
         if _too_many_attempts(uname):
+            activity.record("failed", f"Tried {account_} while locked after too many attempts", user=known)
             flash("Too many failed attempts. Wait 15 minutes and try again.", "error")
             return render_template("login.html"), 429
-        row = db.get_db().execute("SELECT * FROM users WHERE username=? AND active=1", (uname,)).fetchone()
+        row = known if known and known["active"] else None
         if row and check_password_hash(row["password_hash"], request.form["password"]):
             _failed_logins.pop(uname, None)
             session.clear()
@@ -290,9 +302,12 @@ def login():
             d = db.get_db()
             d.execute("UPDATE users SET last_login=? WHERE id=?", (db.now_local(), row["id"]))
             d.commit()
+            activity.record("signin", "Signed in", user=row)
             nxt = request.args.get("next")
             return redirect(nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") else url_for("home"))
         _failed_logins.setdefault(uname, []).append(datetime.now().timestamp())
+        why = "" if not known else ", wrong password" if known["active"] else ", which is deactivated"
+        activity.record("failed", f"Tried {account_}{why}", user=known)
         flash("Wrong username or password.", "error")
     return render_template("login.html")
 
@@ -304,6 +319,7 @@ def account():
         current = request.form.get("current_password", "")
         new = request.form.get("new_password", "")
         if not check_password_hash(g.user["password_hash"], current):
+            activity.record("failed", "Wrong current password when changing password")
             flash("Your current password is wrong.", "error")
         elif new != request.form.get("confirm_password", ""):
             flash("The two new passwords don't match.", "error")
@@ -318,6 +334,7 @@ def account():
                       (h, g.user["id"]))
             d.commit()
             session["pw"] = _pw_stamp(h)  # stay signed in here; other devices are signed out
+            activity.record("change", "Changed their own password")
             flash("Password changed. You've been signed out on your other devices.", "ok")
             return redirect(url_for("home"))
     return render_template("account.html")
@@ -331,6 +348,9 @@ def forgot():
         if uname:
             d.execute("UPDATE users SET reset_requested=? WHERE username=? AND active=1", (db.now_local(), uname))
             d.commit()
+            who = d.execute("SELECT * FROM users WHERE username=? AND active=1", (uname,)).fetchone()
+            if who:
+                activity.record("reset", f"Asked for a new password for account {uname}", user=who)
         # Same message whether or not the username exists, so it can't be used to guess usernames
         return render_template("forgot.html", sent=True)
     return render_template("forgot.html", sent=False)
@@ -343,6 +363,8 @@ def healthz():
 
 @app.route("/logout")
 def logout():
+    if g.user is not None:
+        activity.record("signout", "Signed out")
     session.clear()
     return redirect(url_for("login"))
 
@@ -468,7 +490,8 @@ def admin_dashboard():
 def admin_units():
     d = db.get_db()
     if request.method == "POST":
-        for u in units_list():
+        before = units_list()
+        for u in before:
             uid = u["id"]
             name = request.form.get(f"name_{uid}", u["name"]).strip() or u["name"]
             try:
@@ -485,6 +508,10 @@ def admin_units():
             # clear room numbers that no longer exist
             d.execute("UPDATE allocations SET room_number=NULL WHERE unit_id=? AND room_number>?", (uid, rooms))
         d.commit()
+        after = {u["id"]: dict(u) for u in units_list()}
+        changed = [after[u["id"]]["name"] for u in before if dict(u) != after[u["id"]]]
+        if changed:
+            activity.record("change", f"Edited units: {', '.join(changed)}")
         flash("Units saved.", "ok")
         return redirect(url_for("admin_units"))
     return render_template("admin_units.html", units=units_list())
@@ -522,6 +549,8 @@ def admin_students():
                           [r[f] for f in STUDENT_FIELDS] + [r["extra_json"], db.now_local()])
                 added += 1
         d.commit()
+        activity.record("change", f"Uploaded a student CSV: {added} added, {updated} updated"
+                        + (", replacing everyone already there" if mode == "replace" else ""))
         used = ", ".join(f"{h} → {v}" for h, v in mapping.items())
         flash(f"Imported {added} new and updated {updated} students"
               + (f" ({skipped} rows skipped, no name)" if skipped else "") + f". Columns recognised: {used}", "ok")
@@ -543,6 +572,7 @@ def admin_student_edit(sid=None):
             d.execute("UPDATE students SET active=0 WHERE id=?", (sid,))
             d.execute("DELETE FROM allocations WHERE student_id=?", (sid,))
             d.commit()
+            activity.record("change", "Removed student", student_id=sid)
             flash("Student removed (their RA notes are kept in the archive).", "ok")
             return redirect(url_for("admin_students"))
         vals = [request.form.get(f, "").strip() for f in STUDENT_FIELDS]
@@ -551,10 +581,14 @@ def admin_student_edit(sid=None):
         else:
             if s:
                 d.execute(f"UPDATE students SET {', '.join(f + '=?' for f in STUDENT_FIELDS)} WHERE id=?", vals + [sid])
+                changed = [f.replace("_", " ") for f, v in zip(STUDENT_FIELDS, vals) if v != (s[f] or "").strip()]
+                what = f"Edited student ({', '.join(changed) or 'nothing different'})"
             else:
-                d.execute(f"INSERT INTO students ({', '.join(STUDENT_FIELDS)}, created_at) VALUES ({', '.join('?' * (len(STUDENT_FIELDS) + 1))})",
-                          vals + [db.now_local()])
+                sid = d.execute(f"INSERT INTO students ({', '.join(STUDENT_FIELDS)}, created_at) VALUES ({', '.join('?' * (len(STUDENT_FIELDS) + 1))}) RETURNING id",
+                                vals + [db.now_local()]).fetchone()["id"]
+                what = "Added student"
             d.commit()
+            activity.record("change", what, student_id=sid)
             flash("Student saved.", "ok")
             return redirect(url_for("admin_students"))
     extra = json.loads(s["extra_json"] or "{}") if s else {}
@@ -589,6 +623,7 @@ def admin_interviews():
                             "VALUES (?,?,?,?) RETURNING id",
                             (g.user["id"], g.user["display_name"], db.now_local(), db.now_local())).fetchone()
             d.commit()
+            activity.record("change", f"Started interview #{row['id']}")
         return redirect(url_for("admin_interview", iid=row["id"]))
     rows = d.execute(
         "SELECT i.id, i.status, i.name, i.details_json, i.author_name, i.created_at, s.id AS active_student "
@@ -609,6 +644,7 @@ def admin_interview(iid):
         if action == "delete":
             d.execute("DELETE FROM interviews WHERE id=?", (iid,))
             d.commit()
+            activity.record("change", f"Deleted interview #{iid}")
             flash("Interview deleted.", "ok")
             return redirect(url_for("admin_interviews"))
         details = {f: request.form.get(f, "").strip() for f in interview.FIELDS}
@@ -628,6 +664,7 @@ def admin_interview(iid):
             target = request.form.get("target")
             if target is None and interview_matches(row, details):
                 d.commit()
+                activity.record("change", f"Saved interview #{iid}")
                 flash(f"Saved. Someone matching {details['name']} is already in Students. Choose what to do in step 3, "
                       "then press Save and add to room allotment again.", "warn")
                 return redirect(url_for("admin_interview", iid=iid))
@@ -635,6 +672,8 @@ def admin_interview(iid):
         else:
             message = f"{details['name']} saved to the new students list."
         d.commit()
+        activity.record("change", f"Saved interview #{iid}"
+                        + (" and added the student to room allotment" if action == "allot" else ""))
         flash(message, "ok")
         return redirect(url_for("admin_interviews"))
     return render_interview(row, json.loads(row["details_json"] or "{}"))
@@ -685,6 +724,7 @@ def admin_interview_autosave(iid):
     d.execute("UPDATE interviews SET transcript=?, consent_at=?, updated_at=? WHERE id=? AND status='draft'",
               (request.form.get("transcript", "")[:interview.MAX_TRANSCRIPT], consent, db.now_local(), iid))
     d.commit()
+    activity.record("change", f"Recorded or typed in interview #{iid}", quiet_minutes=30)
     return {"ok": True}
 
 
@@ -695,6 +735,7 @@ def admin_interview_extract(iid):
     transcript = request.form.get("transcript", "").strip()[:interview.MAX_TRANSCRIPT]
     if not transcript:
         return {"error": "There's no text to read yet."}, 400
+    activity.record("view", f"Filled in details from interview #{iid}")
     key = claude_key()
     if not key:
         return {"details": interview.extract_basic(transcript), "method": "basic"}
@@ -762,6 +803,8 @@ def admin_allocate():
             d.execute("INSERT INTO allocations (student_id, unit_id, room_number, locked, method, reason, updated_at) VALUES (?,?,?,?,?,?,?)",
                       (sid, r["unit_id"], r["room_number"], 1 if sid in locked else 0, method, r["reason"], db.now_local()))
         d.commit()
+        activity.record("change", f"Ran the room allocation for {len(result)} students"
+                        + ("" if keep_locked else ", ignoring locked rooms"))
         msg = f"Allocated {len(result)} students using the {'Claude' if method == 'claude' else 'built-in'} method."
         if fixed:
             msg += f" {fixed} placements Claude got wrong or missed were fixed by the algorithm."
@@ -785,6 +828,7 @@ def admin_results():
     if request.method == "POST":
         errors = []
         changes = 0
+        moves = []
         for s in students_with_alloc():
             sid = s["id"]
             uval = request.form.get(f"unit_{sid}")
@@ -808,6 +852,8 @@ def admin_results():
                              room_number=excluded.room_number, locked=excluded.locked, method=excluded.method,
                              reason=excluded.reason, updated_at=excluded.updated_at""",
                           (sid, uid, room, locked, method, reason, db.now_local()))
+                place = f"{unit_by_id[uid]['name']} room {room or '(none)'}" if uid else "unallocated"
+                moves.append((f"Moved to {place}" if moved else "Locked room" if locked else "Unlocked room", sid))
         # capacity check
         for u in units:
             rows = d.execute("SELECT room_number, COUNT(*) c FROM allocations a JOIN students s ON s.id=a.student_id "
@@ -819,6 +865,10 @@ def admin_results():
                 if r["room_number"] and r["c"] > u["beds_per_room"]:
                     errors.append(f"{u['name']} room {r['room_number']} has {r['c']} students but {u['beds_per_room']} bed(s).")
         d.commit()
+        for what, sid in moves[:50]:
+            activity.record("change", what, student_id=sid)
+        if len(moves) > 50:
+            activity.record("change", f"Changed rooms or locks for {len(moves) - 50} more students")
         flash(f"Saved {changes} change(s).", "ok")
         for e in errors:
             flash(e, "warn")
@@ -872,6 +922,7 @@ def admin_ras():
                           "VALUES (?,?,?,?,?,1)",
                           (u, request.form.get("display_name") or u, generate_password_hash(pw), role, unit_id))
                 d.commit()
+                activity.record("change", f"Created {ROLES[role]} account {u}")
                 session["show_temp"] = {"username": u, "password": pw}
         else:
             target = d.execute("SELECT * FROM users WHERE id=?", (int(request.form["id"]),)).fetchone()
@@ -886,12 +937,14 @@ def admin_ras():
                 else:
                     d.execute("UPDATE users SET display_name=? WHERE id=?", (request.form["display_name"], target["id"]))
                 d.commit()
+                activity.record("change", f"Edited the name or unit of account {target['username']}")
                 flash(f"Saved {target['username']}.", "ok")
             elif action == "reset":
                 pw = temp_password()
                 d.execute("UPDATE users SET password_hash=?, must_change_password=1, reset_requested=NULL WHERE id=?",
                           (generate_password_hash(pw), target["id"]))
                 d.commit()
+                activity.record("change", f"Reset the password of {ROLES.get(target['role'], '')} account {target['username']}")
                 session["show_temp"] = {"username": target["username"], "password": pw}
             elif action == "toggle":
                 if target["id"] == g.user["id"]:
@@ -901,10 +954,12 @@ def admin_ras():
                 else:
                     d.execute("UPDATE users SET active=1-active WHERE id=?", (target["id"],))
                     d.commit()
+                    activity.record("change", f"{'Deactivated' if target['active'] else 'Reactivated'} account {target['username']}")
                     flash(f"{target['username']} {'deactivated' if target['active'] else 'reactivated'}.", "ok")
             elif action == "dismiss":
                 d.execute("UPDATE users SET reset_requested=NULL WHERE id=?", (target["id"],))
                 d.commit()
+                activity.record("change", f"Dismissed the password reset request from {target['username']}")
         return redirect(url_for("admin_ras"))
     staff = d.execute("SELECT * FROM users ORDER BY active DESC, role, unit_id, username").fetchall()
     requests_ = [u for u in staff if u["reset_requested"] and u["active"]]
@@ -918,11 +973,16 @@ def admin_settings():
     if request.method == "POST":
         if request.form.get("clear_key"):
             db.set_setting("anthropic_api_key", "")
+            activity.record("change", "Removed the Anthropic API key")
             flash("API key removed.", "ok")
         elif request.form.get("api_key"):
             db.set_setting("anthropic_api_key", request.form["api_key"].strip())
+            activity.record("change", "Changed the Anthropic API key")
             flash("API key saved locally.", "ok")
-        db.set_setting("claude_model", request.form.get("model", "").strip())
+        model = request.form.get("model", "").strip()
+        if model != (db.get_setting("claude_model") or ""):
+            db.set_setting("claude_model", model)
+            activity.record("change", "Changed the Claude model")
         return redirect(url_for("admin_settings"))
     key = db.get_setting("anthropic_api_key") or ""
     return render_template("admin_settings.html", key_set=bool(key), key_tail=key[-4:] if key else "",
@@ -930,16 +990,59 @@ def admin_settings():
                            model=db.get_setting("claude_model") or "")
 
 
+# ---------------------------------------------------------------- tracking --
+# Admins only, not SRAs: the log also covers what SRAs do.
+
+def tracking_filters():
+    def day(name, default):
+        try:
+            return date.fromisoformat(request.args.get(name, "")).isoformat()
+        except ValueError:
+            return default.isoformat()
+    today = db.today_local()
+    return {"user_id": request.args.get("person", ""), "kind": request.args.get("kind", ""),
+            "start": day("from", today - timedelta(days=30)), "end": day("to", today)}
+
+
+@app.route("/admin/tracking")
+@login_required("admin_only")
+def admin_tracking():
+    f = tracking_filters()
+    page = max(1, min(100000, request.args.get("page", 1, type=int)))
+    size = 100
+    rows = activity.search(**f, limit=size + 1, offset=(page - 1) * size)
+    staff = db.get_db().execute("SELECT id, username, display_name FROM users ORDER BY display_name").fetchall()
+    return render_template("admin_tracking.html", rows=rows[:size], more=len(rows) > size, page=page, staff=staff,
+                           kinds=activity.KINDS, who=activity.who, summary=activity.summary(), keep_days=activity.KEEP_DAYS,
+                           person=f["user_id"], kind=f["kind"], start=f["start"], end=f["end"])
+
+
+@app.route("/admin/tracking/export.csv")
+@login_required("admin_only")
+def admin_tracking_export():
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["When", "Who", "Role", "What happened", "Details", "Student", "Device", "IP address"])
+    for r in activity.search(**tracking_filters()):
+        w.writerow([r["at"], activity.who(r), ROLES.get(r["role"], ""), activity.KINDS.get(r["kind"], r["kind"]),
+                    r["what"], r["student_name"] or "", r["device"], r["ip"]])
+    return Response(out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": f"attachment; filename=tracking_{db.today_local()}.csv"})
+
+
 # --------------------------------------------------------------- RA portal --
 
 def current_unit_id():
     """RAs always see their own unit. Admins can look at any unit via ?unit=."""
     if g.user["role"] == "ra":
-        return g.user["unit_id"]
-    try:
-        return int(request.args.get("unit") or request.form.get("unit") or 1)
-    except ValueError:
-        return 1
+        uid = g.user["unit_id"]
+    else:
+        try:
+            uid = int(request.args.get("unit") or request.form.get("unit") or 1)
+        except ValueError:
+            uid = 1
+    g.unit_seen = uid  # for the activity log
+    return uid
 
 
 def require_student_in_unit(sid, unit_id):
@@ -1000,11 +1103,13 @@ def ra_student(sid):
                           (sid, s["unit_id"], g.user["id"], g.user["display_name"], cat, sev, text,
                            1 if request.form.get("follow_up") else 0, db.now_local()))
                 d.commit()
+                activity.record("change", "Added a note about student", student_id=sid)
                 flash("Note saved.", "ok")
         elif action == "resolve":
             nid = int(request.form["note_id"])
             d.execute("UPDATE student_notes SET resolved=1 WHERE id=? AND student_id=?", (nid, sid))
             d.commit()
+            activity.record("change", "Marked a follow-up as resolved for student", student_id=sid)
             flash("Follow-up marked as resolved.", "ok")
         return redirect(url_for("ra_student", sid=sid, unit=uid if is_full_access(g.user) else None))
     notes = d.execute("SELECT n.*, u.name AS unit_name FROM student_notes n LEFT JOIN units u ON u.id=n.unit_id "
@@ -1055,6 +1160,7 @@ def ra_rounds():
                    request.form.get("end_time"), "; ".join(request.form.getlist("areas")), status,
                    request.form.get("observations", "").strip(), request.form.get("actions_taken", "").strip(), db.now_local()))
         d.commit()
+        activity.record("change", f"Logged a nightly round for {unit['name']}")
         flash("Round logged.", "ok")
         return redirect(url_for("ra_rounds", unit=uid if is_full_access(g.user) else None))
     start = request.args.get("from") or (db.today_local() - timedelta(days=30)).isoformat()
@@ -1166,6 +1272,7 @@ def roster_view():
             elif v == "":
                 d.execute("DELETE FROM duty_prefs WHERE user_id=? AND week_id=?", (g.user["id"], w["id"]))
         d.commit()
+        activity.record("change", "Saved their duty week preferences")
         flash("Your preferences are saved. You can change them until the roster is published.", "ok")
         return redirect(url_for("roster_view"))
     return roster_page(weeks, prefs, assigned, is_open, published, can_mark)
@@ -1218,6 +1325,7 @@ def admin_roster():
                           (ws, semester, f"Week {i + 1}", needed))
                 added += 1
             d.commit()
+            activity.record("change", f"Added {added} duty weeks to {semester}")
             flash(f"Added {added} week(s).", "ok")
         elif action == "save":
             for w in weeks:
@@ -1246,6 +1354,7 @@ def admin_roster():
             except ValueError:
                 pass
             d.commit()
+            activity.record("change", "Saved the duty roster")
             flash("Roster saved.", "ok")
         elif action and (action.startswith("delete_week:") or action.startswith("delete_sem:")):
             if action.startswith("delete_week:"):
@@ -1261,6 +1370,7 @@ def admin_roster():
                 d.execute("DELETE FROM duty_prefs WHERE week_id=?", (wid,))
                 d.execute("DELETE FROM duty_weeks WHERE id=?", (wid,))
             d.commit()
+            activity.record("change", f"Deleted duty roster {what}")
             flash(f"Deleted {what}, with the RAs' answers and assignments for it.", "ok")
         elif action == "exception":
             try:
@@ -1273,11 +1383,13 @@ def admin_roster():
             d.execute("INSERT INTO duty_exceptions (user_id, semester, min_picks) VALUES (?,?,?) "
                       "ON CONFLICT(user_id, semester) DO UPDATE SET min_picks=excluded.min_picks", (uid_, sem, n))
             d.commit()
+            activity.record("change", f"Set a duty roster exception for {sem}")
             flash(f"Exception saved: that RA now needs to pick at least {n} week(s) in {sem}.", "ok")
         elif action and action.startswith("unexcept:"):
             uid_, sem = action[len("unexcept:"):].split(":", 1)
             d.execute("DELETE FROM duty_exceptions WHERE user_id=? AND semester=?", (int(uid_), sem))
             d.commit()
+            activity.record("change", f"Removed a duty roster exception for {sem}")
             flash("Exception removed.", "ok")
         elif action and action.startswith("spread:"):
             sem = action[len("spread:"):]
@@ -1286,6 +1398,7 @@ def admin_roster():
             for w, n in zip(sem_weeks, roster.suggested_needed(len(sem_weeks), len(staff_ids), quota)):
                 d.execute("UPDATE duty_weeks SET needed=? WHERE id=?", (n, w["id"]))
             d.commit()
+            activity.record("change", f"Spread duty weeks evenly for {sem}")
             flash(f"{sem}: spread {len(staff_ids)} RA(s) × {quota} week(s) evenly over {len(sem_weeks)} weeks.", "ok")
         elif action in ("auto", "auto_fill"):
             keep = assigned if action == "auto_fill" else None
@@ -1295,12 +1408,16 @@ def admin_roster():
                 for u in users:
                     d.execute("INSERT INTO duty_assignments (week_id, user_id) VALUES (?,?)", (wid, u))
             d.commit()
+            activity.record("change", "Auto-assigned the duty roster")
             flash("Auto-assigned. Check the highlighted weeks, adjust if needed, then publish.", "ok")
         elif action == "toggle_open":
-            db.set_setting("roster_open", "0" if db.get_setting("roster_open", "1") == "1" else "1")
+            was_open = db.get_setting("roster_open", "1") == "1"
+            db.set_setting("roster_open", "0" if was_open else "1")
+            activity.record("change", f"{'Closed' if was_open else 'Opened'} duty week preferences")
         elif action == "toggle_publish":
             pub = db.get_setting("roster_published", "0") == "1"
             db.set_setting("roster_published", "0" if pub else "1")
+            activity.record("change", f"{'Unpublished' if pub else 'Published'} the duty roster")
             if not pub:
                 db.set_setting("roster_open", "0")
                 flash("Roster published. RAs can now see it, and preferences are closed.", "ok")

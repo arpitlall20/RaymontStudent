@@ -6,7 +6,7 @@
 <title>{% block title %}Raymont Residential College | Rooms &amp; RA Portal{% endblock %}</title>
 <meta name="theme-color" content="#002957">
 <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='raymont-shield.svg') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='raymont-1') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='raymont-2') }}">
 {% if user %}
 <script>
   // Some browsers bring back a saved copy of the page on Back, even after signing out.
@@ -32,6 +32,7 @@
       <a href="{{ url_for('admin_ras') }}">Staff{% if reset_count %} <span class="badge">{{ reset_count }}</span>{% endif %}</a>
       <a href="{{ url_for('ra_unit') }}">RA portal</a>
       <a href="{{ url_for('admin_roster') }}">Duty roster</a>
+      {% if user.role == 'admin' %}<a href="{{ url_for('admin_tracking') }}">Tracking</a>{% endif %}
       <a href="{{ url_for('admin_settings') }}">Settings</a>
     {% else %}
       <a href="{{ url_for('ra_unit') }}">My unit</a>

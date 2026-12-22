@@ -57,7 +57,7 @@ You'll use two free services:
 - **Someone forgot their password:** they click **Forgot your password?** on the sign-in page and enter their username. The admin sees the request at the top of **Staff** (with a number on the menu). The admin presses **Create temporary password** (or **Reset password** next to anyone in the list) and passes the one-time password on in person or by private message. When the person signs in with it, they must choose their own password straight away. There's no email involved.
 - **New RA:** add them under **Staff**, choosing their unit, and deactivate the old RA. Notes and rounds history stays.
 - **RA moves unit:** change their unit in the Staff table and press **Save**.
-- **Roles:** **RA** sees only their own unit. **SRA** (Senior RA) and **Admin** both have full access: every unit, all notes and rounds, allocation, and staff accounts.
+- **Roles:** **RA** sees only their own unit. **SRA** (Senior RA) and **Admin** both have full access: every unit, all notes and rounds, allocation, and staff accounts. Only an **Admin** can open **Tracking**.
 - **Handing over admin:** add the new person with the **Admin** or **SRA** role. They sign in, then deactivate the old admin account. The app won't let you deactivate yourself or the last active Admin/SRA, so you can't lock everyone out by accident.
 - Deactivating someone, or resetting their password, signs them out immediately.
 
@@ -80,6 +80,7 @@ The app doesn't send emails, so resets go through the admin. If you'd prefer a "
 - **The GitHub repository is public.** It holds only the code and the made-up sample CSV, never real student data, which lives only in Neon. You can still make it private: GitHub repo → Settings → Change visibility. If you do, Render needs permission to read it, which it asks for when you connect GitHub.
 - **Before you load real data,** check with the college (Dean of Students / Head of Residential Life) that they're happy for RA welfare notes to be kept in this system. Tell students how their survey answers will be used, and agree who keeps the admin login.
 - **Interviews:** in Queensland, passing on a recorded private conversation is restricted by the *Invasion of Privacy Act 1971*. Get the student's agreement before recording (and a parent or guardian's if they're under 18), and check with the college how long interview text should be kept. SRAs can read interviews too, because they have full access.
+- **Tracking:** Admins can see who signed in and what they opened or changed. Tell staff that their use of the site is recorded.
 - **When an RA leaves,** deactivate their login under **Staff**. Their notes and rounds stay in the history.
 - **Only share the Neon connection string and the Render dashboard with people who should have full access to all the data.**
 
