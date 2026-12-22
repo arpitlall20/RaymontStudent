@@ -91,3 +91,10 @@ table.roster td.cell{text-align:center;vertical-align:middle;border-left:1px sol
 .ok-text{color:var(--ok);font-weight:600}
 .exceptions{margin:10px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .exc-form select{width:auto}.exc-form{display:inline-flex;gap:4px;align-items:center}
+.big-btn{font-size:17px;padding:12px 22px}
+button:disabled{opacity:.5;cursor:not-allowed}
+.rec-bar{display:flex;align-items:center;gap:14px;margin:6px 0}
+.big-btn.recording{background:var(--bad);border-color:var(--bad)}
+.rec-clock{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.interim{min-height:1.5em;margin:-6px 0 8px;font-style:italic}
+.suggested{background:#fffaeb;border-color:#fedf89}

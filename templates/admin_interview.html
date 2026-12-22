@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Student interview{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('admin_interviews') }}">← New students</a></p>
+<h1>{{ i.name or 'New student interview' }}</h1>
+<form method="post" id="interview" autocomplete="off"
+      data-autosave="{{ url_for('admin_interview_autosave', iid=i.id) if i.status == 'draft' else '' }}"
+      data-extract="{{ url_for('admin_interview_extract', iid=i.id) }}">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <div class="two-col">
+  <div class="card">
+    <h3>1. Record</h3>
+    <label class="option"><input type="checkbox" name="consent" id="consent" value="1" {% if i.consent_at %}checked{% endif %}>
+      <span>The student knows this conversation is being turned into text and has agreed (and a parent or guardian, if they're under 18).</span></label>
+    <fieldset id="where" hidden>
+      <legend class="small">Where speech is turned into text</legend>
+      <label class="check"><input type="radio" name="mode" value="local" disabled> On this device <span id="local-note" class="muted"></span></label><br>
+      <label class="check"><input type="radio" name="mode" value="online"> Browser's online service <span class="muted">(audio goes to the browser's maker, such as Google, Microsoft or Apple)</span></label>
+    </fieldset>
+    <div class="rec-bar">
+      <button type="button" id="rec" class="big-btn" disabled>Start recording</button>
+      <span id="clock" class="rec-clock" hidden>0:00</span>
+    </div>
+    <p id="rec-status" class="small" role="status"></p>
+    <label>What was said
+      <textarea name="transcript" id="transcript" rows="14" placeholder="The conversation appears here as you talk. You can also type or correct it.">{{ i.transcript }}</textarea></label>
+    <p id="interim" class="muted interim" aria-hidden="true"></p>
+    <p id="save-status" class="small muted"></p>
+    <label><input type="checkbox" name="keep_transcript" value="1" {% if i.status == 'draft' or i.transcript %}checked{% endif %}> Keep this text after saving</label>
+    <p class="small muted">The audio itself is never saved.</p>
+  </div>
+
+  <div class="card">
+    <h3>2. Check the details</h3>
+    <button type="button" id="extract">Fill in from the conversation</button>
+    <p class="small muted">{% if has_key %}Claude reads the text and suggests details. The text, including the student's name, is sent to Anthropic.
+      {% else %}This basic version only catches clear phrases like "my name is…" or "I'm studying…". For full details and written notes, add a Claude key in <a href="{{ url_for('admin_settings') }}">Settings</a>.{% endif %}
+      Boxes you've already filled in aren't changed.</p>
+    <p id="extract-status" class="small" role="status"></p>
+    <div class="form-grid">
+    {% for f, (label, _hint) in fields.items() %}
+      <label {% if f in long_fields %}class="full"{% endif %}>{{ label }}
+        {% if f in long_fields %}<textarea name="{{ f }}" rows="2">{{ details[f] }}</textarea>
+        {% else %}<input name="{{ f }}" value="{{ details[f] }}">{% endif %}</label>
+    {% endfor %}
+      <label class="full">Interview notes <span class="muted">(private, never shown to RAs)</span>
+        <textarea name="summary" rows="6">{{ i.summary }}</textarea></label>
+    </div>
+  </div>
+  </div>
+
+  <div class="card">
+    <h3>3. Save</h3>
+    {% if matches %}
+    <label>When adding to room allotment
+      <select name="target">
+        {% for m in matches %}<option value="{{ m.id }}" {% if m.id == i.student_id %}selected{% endif %}>Update {{ m.name }}{% if m.student_code %} ({{ m.student_code }}){% endif %}, already in Students</option>{% endfor %}
+        <option value="new">Add as a different, new student</option>
+      </select></label>
+    {% endif %}
+    <div class="row-between">
+      <span>
+        <button name="action" value="save">Save to new students</button>
+        <button name="action" value="allot" class="secondary">Save and add to room allotment</button>
+      </span>
+      <button name="action" value="delete" class="danger" onclick="return confirm('Delete this interview, its notes and its text? This can\'t be undone.')">Delete interview</button>
+    </div>
+    <p class="small muted">Room allotment gets the details from step 2, which the student's RA can see. The interview notes and conversation text stay here.</p>
+  </div>
+</form>
+<script src="{{ url_for('static', filename='interview.js') }}"></script>
+{% endblock %}
