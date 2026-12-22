@@ -159,6 +159,19 @@ CREATE TABLE IF NOT EXISTS duty_assignments (
     user_id INTEGER NOT NULL REFERENCES users(id),
     PRIMARY KEY (week_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS activity_log (
+    id {pk},
+    at TEXT NOT NULL,
+    user_id INTEGER REFERENCES users(id),
+    user_name TEXT,
+    role TEXT,
+    kind TEXT NOT NULL,
+    what TEXT NOT NULL,
+    student_id INTEGER,
+    ip TEXT DEFAULT '',
+    device TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS activity_log_at ON activity_log (at);
 """
 
 

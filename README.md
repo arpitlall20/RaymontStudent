@@ -114,6 +114,16 @@ Admins/SRAs open **New students** and press **Start an interview**:
 - **Who can see it:** interviews are visible to Admins and SRAs only. Adding a student to room allotment copies the details, which their RA can see, but not the interview notes or the conversation text.
 - **Deleting:** untick **Keep this text after saving** to store only the checked details, or use **Delete interview** to remove everything about it.
 
+## Tracking (Admins only)
+
+**Tracking** shows who signed in, failed sign-ins, pages opened, changes made, downloads, and attempts to open pages someone has no access to. Each entry has the time, person, device and IP address. Filter by person, type or date, and export to CSV.
+
+- **Who can see it:** Admins only. SRAs can't, because the log covers what they do too. It can't be edited in the app. An SRA can still reset an Admin's password from **Staff**, and that is logged.
+- **What is never stored:** passwords, API keys, search text, and the text of notes and interviews.
+- **Limits:** visitors who never try to sign in aren't recorded. Everyone on the same Wi-Fi can share one IP address. Failed sign-ins are capped at 50 an hour from one address and 500 in total, so nobody can fill the database.
+- **How long:** entries are deleted after a year (`KEEP_DAYS` in `activity.py`).
+- **For developers:** page views are recorded automatically. New code that changes data should call `activity.record("change", ...)` after saving.
+
 ## Privacy and security notes
 
 - Passwords are hashed. Sessions expire after 12 hours. Forms are protected against cross-site request forgery.
@@ -131,6 +141,7 @@ Admins/SRAs open **New students** and press **Start an interview**:
 
 ```
 app.py              web app (routes for admin + RA portal)
+activity.py         activity log behind the Tracking page
 allocator.py        compatibility scoring and optimisation
 interview.py        picks student details out of an interview's text
 claude_alloc.py     optional Claude mode (anonymise, call API, validate)

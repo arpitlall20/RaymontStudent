@@ -41,6 +41,7 @@ td input,td select{margin:0}
 .stats{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:18px}
 .stat{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 18px;min-width:150px}
 .stat b{display:block;font-size:26px}.stat span{color:var(--muted);font-size:13px}.stat.bad b{color:var(--bad)}
+a.stat{text-decoration:none;color:var(--ink)}a.stat:hover{border-color:var(--accent)}.nowrap{white-space:nowrap}
 .two-col{display:grid;grid-template-columns:1fr 1fr;gap:18px}.two-col>*{min-width:0}
 .two-col.wide-left{grid-template-columns:3fr 2fr}
 @media(max-width:860px){.two-col,.two-col.wide-left{grid-template-columns:1fr}}
