@@ -19,6 +19,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
 from allocator import Allocator, unit_stats
+import interview
 import roster
 
 app = Flask(__name__)
@@ -521,6 +522,166 @@ def admin_student_edit(sid=None):
             return redirect(url_for("admin_students"))
     extra = json.loads(s["extra_json"] or "{}") if s else {}
     return render_template("admin_student_edit.html", s=s, fields=STUDENT_FIELDS, extra=extra)
+
+
+# -------------------------------------------------- new student interviews --
+# Speech becomes text in the interviewer's browser (static/interview.js). This app
+# never receives audio, only text. Interviews are visible to Admin/SRA only.
+
+def claude_key():
+    return db.get_setting("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY")
+
+
+def get_interview(iid):
+    row = db.get_db().execute("SELECT * FROM interviews WHERE id=?", (iid,)).fetchone()
+    if row is None:
+        abort(404)
+    return row
+
+
+@app.route("/admin/interviews", methods=["GET", "POST"])
+@login_required("admin")
+def admin_interviews():
+    d = db.get_db()
+    if request.method == "POST":
+        # reuse this person's untouched draft, so repeated clicks don't leave empty rows behind
+        row = d.execute("SELECT id FROM interviews WHERE status='draft' AND author_id=? AND transcript='' "
+                        "AND consent_at IS NULL ORDER BY id DESC", (g.user["id"],)).fetchone()
+        if row is None:
+            row = d.execute("INSERT INTO interviews (author_id, author_name, created_at, updated_at) "
+                            "VALUES (?,?,?,?) RETURNING id",
+                            (g.user["id"], g.user["display_name"], db.now_local(), db.now_local())).fetchone()
+            d.commit()
+        return redirect(url_for("admin_interview", iid=row["id"]))
+    rows = d.execute(
+        "SELECT i.id, i.status, i.name, i.details_json, i.author_name, i.created_at, s.id AS active_student "
+        "FROM interviews i LEFT JOIN students s ON s.id=i.student_id AND s.active=1 "
+        "WHERE i.status='saved' OR i.transcript<>'' ORDER BY i.id DESC").fetchall()
+    for r in rows:
+        r["details"] = json.loads(r["details_json"] or "{}")
+    return render_template("admin_interviews.html", interviews=rows)
+
+
+@app.route("/admin/interviews/<int:iid>", methods=["GET", "POST"])
+@login_required("admin")
+def admin_interview(iid):
+    d = db.get_db()
+    row = get_interview(iid)
+    if request.method == "POST":
+        action = request.form.get("action", "save")
+        if action == "delete":
+            d.execute("DELETE FROM interviews WHERE id=?", (iid,))
+            d.commit()
+            flash("Interview deleted.", "ok")
+            return redirect(url_for("admin_interviews"))
+        details = {f: request.form.get(f, "").strip() for f in interview.FIELDS}
+        transcript = request.form.get("transcript", "").strip()[:interview.MAX_TRANSCRIPT]
+        if not request.form.get("keep_transcript"):
+            transcript = ""
+        if not details["name"]:
+            # keep everything typed so far and show the page again
+            flash("Add the student's name, then save again.", "error")
+            row.update(summary=request.form.get("summary", ""), transcript=request.form.get("transcript", ""))
+            return render_interview(row, details)
+        consent = row["consent_at"] or (db.now_local() if request.form.get("consent") else None)
+        d.execute("UPDATE interviews SET status='saved', name=?, details_json=?, summary=?, transcript=?, consent_at=?, updated_at=? WHERE id=?",
+                  (details["name"], json.dumps(details), request.form.get("summary", "").strip(), transcript,
+                   consent, db.now_local(), iid))
+        if action == "allot":
+            target = request.form.get("target")
+            if target is None and interview_matches(row, details):
+                d.commit()
+                flash(f"Saved. Someone matching {details['name']} is already in Students. Choose what to do in step 3, "
+                      "then press Save and add to room allotment again.", "warn")
+                return redirect(url_for("admin_interview", iid=iid))
+            message = interview_to_student(iid, details, target or "new")
+        else:
+            message = f"{details['name']} saved to the new students list."
+        d.commit()
+        flash(message, "ok")
+        return redirect(url_for("admin_interviews"))
+    return render_interview(row, json.loads(row["details_json"] or "{}"))
+
+
+def interview_matches(row, details):
+    """People already in Students who could be this student, so they aren't added twice."""
+    return db.get_db().execute(
+        "SELECT id, name, student_code FROM students WHERE active=1 AND (id=? OR LOWER(name)=? "
+        "OR (student_code<>'' AND student_code=?) OR (email<>'' AND LOWER(email)=?)) ORDER BY name",
+        (row["student_id"] or 0, details.get("name", "").lower(), details.get("student_code", ""),
+         details.get("email", "").lower())).fetchall()
+
+
+def render_interview(row, details):
+    return render_template("admin_interview.html", i=row, details=details, fields=interview.FIELDS,
+                           long_fields=interview.LONG_FIELDS, matches=interview_matches(row, details), has_key=bool(claude_key()))
+
+
+def interview_to_student(iid, details, target):
+    """Copy the checked details into Students. The interview notes and transcript stay
+    behind, because RAs can see student records."""
+    d = db.get_db()
+    fields = list(interview.FIELDS)
+    existing = None
+    if target.isdigit():
+        existing = d.execute("SELECT id FROM students WHERE id=? AND active=1", (int(target),)).fetchone()
+    if existing:
+        sid = existing["id"]
+        filled = [f for f in fields if details[f]]  # blanks never wipe what's already there
+        d.execute(f"UPDATE students SET {', '.join(f + '=?' for f in filled)} WHERE id=?",
+                  [details[f] for f in filled] + [sid])
+    else:
+        sid = d.execute(f"INSERT INTO students ({', '.join(fields)}, created_at) "
+                        f"VALUES ({', '.join('?' * (len(fields) + 1))}) RETURNING id",
+                        [details[f] for f in fields] + [db.now_local()]).fetchone()["id"]
+    d.execute("UPDATE interviews SET student_id=? WHERE id=?", (sid, iid))
+    return f"{details['name']} {'updated in' if existing else 'added to'} Students, ready for room allotment."
+
+
+@app.route("/admin/interviews/<int:iid>/autosave", methods=["POST"])
+@login_required("admin")
+def admin_interview_autosave(iid):
+    """Called every few seconds while recording, so a closed tab or flat battery loses little."""
+    d = db.get_db()
+    row = get_interview(iid)
+    consent = row["consent_at"] or (db.now_local() if request.form.get("consent") else None)
+    d.execute("UPDATE interviews SET transcript=?, consent_at=?, updated_at=? WHERE id=? AND status='draft'",
+              (request.form.get("transcript", "")[:interview.MAX_TRANSCRIPT], consent, db.now_local(), iid))
+    d.commit()
+    return {"ok": True}
+
+
+@app.route("/admin/interviews/<int:iid>/extract", methods=["POST"])
+@login_required("admin")
+def admin_interview_extract(iid):
+    row = get_interview(iid)
+    transcript = request.form.get("transcript", "").strip()[:interview.MAX_TRANSCRIPT]
+    if not transcript:
+        return {"error": "There's no text to read yet."}, 400
+    key = claude_key()
+    if not key:
+        return {"details": interview.extract_basic(transcript), "method": "basic"}
+    if not (row["consent_at"] or request.form.get("consent")):
+        return {"error": "Tick the box to confirm the student has agreed first."}, 400
+    try:
+        details = interview.extract_with_claude(transcript, key, db.get_setting("claude_model") or None)
+        return {"details": details, "method": "claude"}
+    except Exception as e:  # noqa: BLE001 - any API/network problem: use the built-in version instead
+        app.logger.warning("Interview extraction with Claude failed: %s", type(e).__name__)
+        return {"details": interview.extract_basic(transcript), "method": "fallback"}
+
+
+@app.route("/admin/interviews/export.csv")
+@login_required("admin")
+def admin_interviews_export():
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(["Interview date", "Interviewer"] + [label for label, _ in interview.FIELDS.values()] + ["Interview notes"])
+    for r in db.get_db().execute("SELECT * FROM interviews WHERE status='saved' ORDER BY id"):
+        details = json.loads(r["details_json"] or "{}")
+        w.writerow([r["created_at"], r["author_name"]] + [details.get(f, "") for f in interview.FIELDS] + [r["summary"]])
+    return Response(out.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=new_students.csv"})
 
 
 @app.route("/admin/allocate", methods=["GET", "POST"])

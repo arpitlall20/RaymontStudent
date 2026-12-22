@@ -115,6 +115,20 @@ CREATE TABLE IF NOT EXISTS rounds (
     actions_taken TEXT DEFAULT '',
     created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS interviews (
+    id {pk},
+    status TEXT NOT NULL DEFAULT 'draft',
+    name TEXT DEFAULT '',
+    details_json TEXT DEFAULT '{{}}',
+    summary TEXT DEFAULT '',
+    transcript TEXT DEFAULT '',
+    consent_at TEXT,
+    student_id INTEGER REFERENCES students(id),
+    author_id INTEGER REFERENCES users(id),
+    author_name TEXT,
+    created_at TEXT,
+    updated_at TEXT
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT

@@ -79,6 +79,7 @@ The app doesn't send emails, so resets go through the admin. If you'd prefer a "
 - **Where the data lives:** the database is in Neon's Sydney region, in Australia. The app server runs in Render's Singapore region, the closest Render region to Brisbane. That means student information passes through Singapore while a page loads, but it is only stored in Sydney.
 - **The GitHub repository is public.** It holds only the code and the made-up sample CSV, never real student data, which lives only in Neon. You can still make it private: GitHub repo → Settings → Change visibility. If you do, Render needs permission to read it, which it asks for when you connect GitHub.
 - **Before you load real data,** check with the college (Dean of Students / Head of Residential Life) that they're happy for RA welfare notes to be kept in this system. Tell students how their survey answers will be used, and agree who keeps the admin login.
+- **Interviews:** in Queensland, passing on a recorded private conversation is restricted by the *Invasion of Privacy Act 1971*. Get the student's agreement before recording (and a parent or guardian's if they're under 18), and check with the college how long interview text should be kept. SRAs can read interviews too, because they have full access.
 - **When an RA leaves,** deactivate their login under **Staff**. Their notes and rounds stay in the history.
 - **Only share the Neon connection string and the Render dashboard with people who should have full access to all the data.**
 

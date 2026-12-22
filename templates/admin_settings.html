@@ -3,8 +3,8 @@
 <h1>Settings</h1>
 <form method="post" class="card narrow">
   <input type="hidden" name="_csrf" value="{{ csrf }}">
-  <h3>Claude AI allocation (optional)</h3>
-  <p class="small muted">Only needed for the Claude allocation method. Get a key at console.anthropic.com. It is stored in the local database on this computer. {% if env_key %}An ANTHROPIC_API_KEY environment variable is also set and will be used if no key is saved here.{% endif %}</p>
+  <h3>Claude AI (optional)</h3>
+  <p class="small muted">Used for two things: filling in student details from an interview, and the Claude allocation method. Get a key at console.anthropic.com. It is stored in this app's database. {% if env_key %}An ANTHROPIC_API_KEY environment variable is also set and will be used if no key is saved here.{% endif %}</p>
   {% if key_set %}<p>Key saved (ends in …{{ key_tail }}). <label><input type="checkbox" name="clear_key" value="1"> Remove it</label></p>{% endif %}
   <label>Anthropic API key <input type="password" name="api_key" placeholder="sk-ant-…" autocomplete="off"></label>
   <label>Model <input name="model" value="{{ model }}" placeholder="claude-opus-5-5 (default)"></label>
