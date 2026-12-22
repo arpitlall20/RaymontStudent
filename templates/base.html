@@ -7,6 +7,15 @@
 <meta name="theme-color" content="#002957">
 <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='raymont-shield.svg') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='raymont-1') }}">
+{% if user %}
+<script>
+  // Some browsers bring back a saved copy of the page on Back, even after signing out.
+  // Hide it and load it again, so the server checks the person is still signed in.
+  addEventListener('pageshow', e => {
+    if (e.persisted) { document.documentElement.style.visibility = 'hidden'; location.reload(); }
+  });
+</script>
+{% endif %}
 </head>
 <body>
 <header class="top">

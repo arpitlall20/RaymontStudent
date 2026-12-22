@@ -180,6 +180,15 @@ def load_user():
         return redirect(url_for("account"))
 
 
+@app.after_request
+def keep_out_of_browser_history(response):
+    """Pages hold private student details, so browsers must not keep a copy. Otherwise
+    the Back button could show them again after signing out."""
+    if request.endpoint != "static":
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def greeting_for(user, visit, hour):
     """The welcome shown once after signing in. visit is "first" or "back"."""
     part = "morning" if 5 <= hour < 12 else "afternoon" if 12 <= hour < 17 else "evening"
