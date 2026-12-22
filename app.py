@@ -1049,6 +1049,21 @@ def admin_roster():
                 pass
             d.commit()
             flash("Roster saved.", "ok")
+        elif action and (action.startswith("delete_week:") or action.startswith("delete_sem:")):
+            if action.startswith("delete_week:"):
+                ids = [int(action.split(":", 1)[1])]
+                what = "week"
+            else:
+                sem = action.split(":", 1)[1]
+                ids = [w["id"] for w in weeks if (w["semester"] or "") == sem]
+                what = f"semester '{sem or 'Weeks'}' ({len(ids)} weeks)"
+                d.execute("DELETE FROM duty_exceptions WHERE semester=?", (sem,))
+            for wid in ids:
+                d.execute("DELETE FROM duty_assignments WHERE week_id=?", (wid,))
+                d.execute("DELETE FROM duty_prefs WHERE week_id=?", (wid,))
+                d.execute("DELETE FROM duty_weeks WHERE id=?", (wid,))
+            d.commit()
+            flash(f"Deleted {what}, with the RAs' answers and assignments for it.", "ok")
         elif action == "exception":
             try:
                 uid_ = int(request.form["exc_user"])
