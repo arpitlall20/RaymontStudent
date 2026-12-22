@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="card narrow">
-  <h1>Sign in</h1>
+  <img class="login-logo" src="{{ url_for('static', filename='raymont-logo-navy.svg') }}" alt="Raymont Residential College" width="220" height="55">
+  <h1>Welcome to Raymont</h1>
+  <p class="muted">Sign in to the Rooms &amp; RA Portal.</p>
   <form method="post">
     <input type="hidden" name="_csrf" value="{{ csrf }}">
     <label>Username <input name="username" required autofocus autocomplete="username"></label>

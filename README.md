@@ -120,6 +120,12 @@ Admins/SRAs open **New students** and press **Start an interview**:
 - The database holds sensitive information about students. Never commit a database file or connection string to the repo. See the privacy checklist in [DEPLOY.md](DEPLOY.md).
 - Before using real student data, check it fits the college's and university's privacy rules on who can see welfare notes.
 
+## Raymont branding and the welcome message
+
+- The logo and shield in `static/raymont-*.svg` are the college's own, taken from raymont.com.au. The colours (navy `#002957`, blue `#003fda`) match that site and are set at the top of `static/style.css`.
+- The college's address, phone and email are in the footer of `templates/base.html`.
+- Everyone sees a welcome once after signing in: the time of day (in `APP_TIMEZONE`), their name, and open follow-ups (their unit's for an RA, the whole college's for an Admin or SRA).
+
 ## Files
 
 ```

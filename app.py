@@ -180,6 +180,30 @@ def load_user():
         return redirect(url_for("account"))
 
 
+def greeting_for(user, visit, hour):
+    """The welcome shown once after signing in. visit is "first" or "back"."""
+    part = "morning" if 5 <= hour < 12 else "afternoon" if 12 <= hour < 17 else "evening"
+    d = db.get_db()
+    lines = []
+    if user["must_change_password"]:
+        pass  # they can't open anything else until they choose a password
+    elif is_full_access(user):
+        n = d.execute("SELECT COUNT(*) FROM student_notes n JOIN students s ON s.id=n.student_id "
+                      "WHERE s.active=1 AND n.follow_up=1 AND n.resolved=0").fetchone()[0]
+        lines.append(f"{n} student follow-up{'' if n == 1 else 's'} open across the college." if n
+                     else "No student follow-ups are open across the college.")
+    elif user["unit_id"]:
+        unit = d.execute("SELECT name FROM units WHERE id=?", (user["unit_id"],)).fetchone()
+        n = d.execute("SELECT COUNT(*) FROM student_notes n JOIN students s ON s.id=n.student_id "
+                      "JOIN allocations a ON a.student_id=s.id "
+                      "WHERE s.active=1 AND a.unit_id=? AND n.follow_up=1 AND n.resolved=0", (user["unit_id"],)).fetchone()[0]
+        if unit:
+            lines.append(f"You're looking after {unit['name']}, with {n or 'no'} open follow-up{'' if n == 1 else 's'}.")
+    return {"title": f"Good {part}, {user['display_name']}",
+            "welcome": "Welcome to Raymont." if visit == "first" else "Welcome back to Raymont.",
+            "lines": lines}
+
+
 @app.context_processor
 def inject():
     if "csrf" not in session:
@@ -189,7 +213,10 @@ def inject():
     if user is not None and is_full_access(user):
         reset_count = db.get_db().execute(
             "SELECT COUNT(*) FROM users WHERE reset_requested IS NOT NULL AND active=1").fetchone()[0]
-    return {"csrf": session["csrf"], "user": user, "reset_count": reset_count,
+    greeting = None
+    if user is not None and "greet" in session:
+        greeting = greeting_for(user, session.pop("greet"), datetime.now(db.TZ).hour)
+    return {"csrf": session["csrf"], "user": user, "reset_count": reset_count, "greeting": greeting,
             "is_admin": is_full_access(user), "role_names": ROLES}
 
 
@@ -250,6 +277,7 @@ def login():
             session.permanent = True
             session["uid"] = row["id"]
             session["pw"] = _pw_stamp(row["password_hash"])
+            session["greet"] = "back" if row["last_login"] else "first"  # shown once, on the next page
             d = db.get_db()
             d.execute("UPDATE users SET last_login=? WHERE id=?", (db.now_local(), row["id"]))
             d.commit()
